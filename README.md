@@ -1,5 +1,7 @@
 # SwarmDL
 
+[![Tests](https://github.com/thalesbensi/SwarmDL/actions/workflows/tests.yml/badge.svg)](https://github.com/thalesbensi/SwarmDL/actions/workflows/tests.yml)
+
 A terminal-based Python **image and video scraper** powered by **Playwright**, **httpx**, **Rich**, and **yt-dlp**. Give it one or many URLs and SwarmDL renders pages in headless Chromium with concurrent workers, extracts images, videos, and streams, and downloads everything into its own per-URL folder inside `gallerie/`.
 
 ## Features
