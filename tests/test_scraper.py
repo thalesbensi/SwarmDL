@@ -282,6 +282,20 @@ class UtilsTests(unittest.TestCase):
         apply_interactive_setting(args, "proxy", "none")
         self.assertIsNone(args.proxy)
 
+    def test_delay_and_dry_run_settings(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args(["--delay", "1.5", "--dry-run"])
+        self.assertEqual(args.delay, 1.5)
+        self.assertTrue(args.dry_run)
+
+        apply_interactive_setting(args, "delay", "0.25")
+        apply_interactive_setting(args, "dry-run", "off")
+        self.assertEqual(args.delay, 0.25)
+        self.assertFalse(args.dry_run)
+
+        with self.assertRaises(ValueError):
+            apply_interactive_setting(args, "delay", "-1")
+
 
 class _MockGalleryHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: object) -> None:  # noqa: A002

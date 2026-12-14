@@ -128,6 +128,7 @@ You can feed a batch of URLs in any of these ways:
 | `--preset` | *(none)* | Load a saved named preset from `~/.swarmdl_config.json` |
 | `--retry-failed` | `false` | Retry failed URLs saved in `<output>/failed_urls.txt` |
 | `--dry-run` | `false` | Scan and preview discovered images/videos without downloading files |
+| `--delay` | `0` | Polite delay in seconds between requests/pages to avoid rate limits |
 
 ## Output Structure
 

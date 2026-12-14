@@ -126,6 +126,7 @@ async def download_media(
     convert_to: str | None = None,
     sequential: bool = False,
     proxy: str | None = None,
+    delay_seconds: float = 0.0,
     timeout_seconds: float = 30.0,
     progress_callback: Callable[[DownloadEvent], None] | None = None,
 ) -> DownloadSummary:
@@ -240,6 +241,8 @@ async def download_media(
                                 index, url, data, ext
                             )
                     else:
+                        if delay_seconds > 0:
+                            await asyncio.sleep(delay_seconds)
                         response = await client.get(url)
                         if response.status_code >= 400:
                             summary.failed += 1
@@ -288,6 +291,8 @@ async def download_media(
 
             try:
                 async with semaphore:
+                    if delay_seconds > 0:
+                        await asyncio.sleep(delay_seconds)
                     async with client.stream("GET", url) as response:
                         if response.status_code >= 400:
                             summary.failed += 1

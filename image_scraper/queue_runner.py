@@ -147,6 +147,7 @@ async def run_bulk_queue(
     user_data_dir: Path | None = None,
     proxy: str | None = None,
     dry_run: bool = False,
+    delay_seconds: float = 0.0,
     on_worker_start: Callable[[int, int, str], None] | None = None,
     on_worker_status: Callable[[int, str, str], None] | None = None,
     on_job_found: Callable[[int, str, int, str], None] | None = None,
@@ -182,11 +183,16 @@ async def run_bulk_queue(
         try:
 
             async def worker_loop(worker_id: int) -> None:
+                jobs_handled = 0
                 while True:
                     try:
                         job_index, url = queue.get_nowait()
                     except asyncio.QueueEmpty:
                         return
+
+                    if jobs_handled > 0 and delay_seconds > 0:
+                        await asyncio.sleep(delay_seconds)
+                    jobs_handled += 1
 
                     dest_dir = output_dir / url_to_folder_name(url)
                     if on_worker_start:
@@ -198,6 +204,7 @@ async def run_bulk_queue(
                             scroll_passes=scroll_passes if isinstance(scroll_passes, str) else max(0, scroll_passes),
                             timeout_ms=timeout_ms,
                             max_pages=max(1, max_pages),
+                            page_delay_seconds=max(0.0, delay_seconds),
                             headed=headed,
                             browser=shared_browser,
                             persistent_context=shared_persistent_ctx,
@@ -259,6 +266,7 @@ async def run_bulk_queue(
                                     convert_to=convert_to,
                                     sequential=sequential,
                                     proxy=proxy,
+                                    delay_seconds=max(0.0, delay_seconds),
                                     progress_callback=(
                                         (lambda ev, _wid=worker_id, _u=extraction.page_url: on_job_progress(_wid, _u, ev))
                                         if on_job_progress

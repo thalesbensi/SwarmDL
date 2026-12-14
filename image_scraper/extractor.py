@@ -171,6 +171,7 @@ async def _extract_with_context(
     scroll_delay_ms: int,
     timeout_ms: int,
     max_pages: int = 1,
+    page_delay_seconds: float = 0.0,
     cookies_file: Path | None = None,
     close_context: bool = True,
     notify: Callable[[str], None],
@@ -324,6 +325,8 @@ async def _extract_with_context(
                     next_url = urljoin(final_url, next_href).split("#", 1)[0]
                     if urlparse(next_url).netloc.lower() == start_host and next_url not in visited_pages:
                         notify(f"Following next page link -> {next_url}")
+                        if page_delay_seconds > 0:
+                            await asyncio.sleep(page_delay_seconds)
                         current_url = next_url
                         continue
                 break
@@ -363,6 +366,7 @@ async def _extract_with_browser(
     scroll_delay_ms: int,
     timeout_ms: int,
     max_pages: int = 1,
+    page_delay_seconds: float = 0.0,
     cookies_file: Path | None = None,
     notify: Callable[[str], None],
 ) -> ExtractionResult:
@@ -377,6 +381,7 @@ async def _extract_with_browser(
         scroll_delay_ms=scroll_delay_ms,
         timeout_ms=timeout_ms,
         max_pages=max_pages,
+        page_delay_seconds=page_delay_seconds,
         cookies_file=cookies_file,
         close_context=True,
         notify=notify,
@@ -390,6 +395,7 @@ async def extract_media_from_url(
     scroll_delay_ms: int = 800,
     timeout_ms: int = 30_000,
     max_pages: int = 1,
+    page_delay_seconds: float = 0.0,
     headed: bool = False,
     browser: Browser | None = None,
     persistent_context: BrowserContext | None = None,
@@ -416,6 +422,7 @@ async def extract_media_from_url(
             scroll_delay_ms=scroll_delay_ms,
             timeout_ms=timeout_ms,
             max_pages=max_pages,
+            page_delay_seconds=page_delay_seconds,
             cookies_file=cookies_file,
             close_context=False,
             notify=notify,
@@ -429,6 +436,7 @@ async def extract_media_from_url(
             scroll_delay_ms=scroll_delay_ms,
             timeout_ms=timeout_ms,
             max_pages=max_pages,
+            page_delay_seconds=page_delay_seconds,
             cookies_file=cookies_file,
             notify=notify,
         )
@@ -451,6 +459,7 @@ async def extract_media_from_url(
                 scroll_delay_ms=scroll_delay_ms,
                 timeout_ms=timeout_ms,
                 max_pages=max_pages,
+                page_delay_seconds=page_delay_seconds,
                 cookies_file=cookies_file,
                 close_context=True,
                 notify=notify,
@@ -466,6 +475,7 @@ async def extract_media_from_url(
                 scroll_delay_ms=scroll_delay_ms,
                 timeout_ms=timeout_ms,
                 max_pages=max_pages,
+                page_delay_seconds=page_delay_seconds,
                 cookies_file=cookies_file,
                 notify=notify,
             )

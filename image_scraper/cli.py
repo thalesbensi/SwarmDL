@@ -262,6 +262,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Scan pages and preview discovered images/videos without downloading files.",
     )
+    parser.add_argument(
+        "--delay",
+        type=float,
+        default=0.0,
+        help="Polite delay in seconds between requests/pages to avoid rate limits (default: 0).",
+    )
     return parser
 
 
@@ -406,6 +412,7 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
                 scroll_passes=args.scrolls if isinstance(args.scrolls, str) else max(0, args.scrolls),
                 timeout_ms=max(5, args.timeout) * 1000,
                 max_pages=max(1, getattr(args, "pages", 1)),
+                page_delay_seconds=max(0.0, float(getattr(args, "delay", 0.0))),
                 headed=args.headed,
                 cookies_file=getattr(args, "cookies", None),
                 user_data_dir=getattr(args, "user_data_dir", None),
@@ -548,6 +555,7 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
             convert_to=getattr(args, "convert", None),
             sequential=getattr(args, "sequential", False),
             proxy=getattr(args, "proxy", None),
+            delay_seconds=max(0.0, float(getattr(args, "delay", 0.0))),
             progress_callback=on_progress,
         )
 
@@ -748,6 +756,7 @@ async def scrape_bulk_urls(raw_urls: list[str], args: argparse.Namespace) -> int
                 user_data_dir=getattr(args, "user_data_dir", None),
                 proxy=getattr(args, "proxy", None),
                 dry_run=getattr(args, "dry_run", False),
+                delay_seconds=max(0.0, float(getattr(args, "delay", 0.0))),
                 on_worker_start=on_worker_start,
                 on_worker_status=on_worker_status,
                 on_job_found=on_job_found,
@@ -967,10 +976,17 @@ def apply_interactive_setting(args: argparse.Namespace, key: str, raw_value: str
         args.dry_run = _parse_bool(val_unquoted)
         return f"dry-run = {'on' if args.dry_run else 'off'}"
 
+    if opt == "delay":
+        d = float(val_unquoted)
+        if d < 0:
+            raise ValueError("delay must be >= 0 seconds.")
+        args.delay = d
+        return f"delay = {args.delay}s"
+
     raise ValueError(
         f"Unknown setting {key!r}. Available: media, workers, pages, scrolls, concurrency, "
         "timeout, min-bytes, min-width, min-height, formats, convert, cookies, "
-        "user-data-dir, output, headed, quiet, index, sequential, proxy, dry-run."
+        "user-data-dir, output, headed, quiet, index, sequential, proxy, dry-run, delay."
     )
 
 
@@ -999,6 +1015,7 @@ def _print_config(args: argparse.Namespace) -> None:
     table.add_row("sequential", "on" if getattr(args, "sequential", False) else "off", "set sequential on | off")
     table.add_row("proxy", str(getattr(args, "proxy", None) or "none"), "set proxy http://127.0.0.1:8080")
     table.add_row("dry-run", "on" if getattr(args, "dry_run", False) else "off", "set dry-run on | off")
+    table.add_row("delay", f"{getattr(args, 'delay', 0.0)}s", "set delay 1.5")
 
     console.print(table)
 
