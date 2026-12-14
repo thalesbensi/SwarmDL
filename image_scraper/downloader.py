@@ -16,6 +16,7 @@ from .utils import (
     detect_image_extension,
     detect_video_extension,
     find_ffmpeg_path,
+    get_image_dimensions,
     is_stream_url,
 )
 
@@ -43,6 +44,7 @@ class DownloadSummary:
     skipped_duplicate: int = 0
     skipped_invalid: int = 0
     skipped_small: int = 0
+    skipped_filtered: int = 0
     failed: int = 0
     saved_files: list[Path] = field(default_factory=list)
 
@@ -110,6 +112,9 @@ async def download_media(
     cookies: dict[str, str] | None = None,
     concurrency: int = 8,
     min_bytes: int = 0,
+    min_width: int = 0,
+    min_height: int = 0,
+    allowed_formats: set[str] | None = None,
     timeout_seconds: float = 30.0,
     progress_callback: Callable[[DownloadEvent], None] | None = None,
 ) -> DownloadSummary:
@@ -147,6 +152,48 @@ async def download_media(
         verify=False,
     ) as client:
 
+        async def _save_image_bytes(
+            index: int,
+            url: str,
+            data: bytes,
+            ext: str,
+        ) -> tuple[str, str | None, int | None, str | None]:
+            size_bytes = len(data)
+            if allowed_formats and ext.lower() not in allowed_formats:
+                summary.skipped_filtered += 1
+                return "skipped", None, size_bytes, f"format {ext} excluded"
+
+            if min_bytes > 0 and size_bytes < min_bytes:
+                summary.skipped_small += 1
+                return "skipped", None, size_bytes, f"below min size ({size_bytes} B < {min_bytes} B)"
+
+            if min_width > 0 or min_height > 0:
+                dims = get_image_dimensions(data, ext)
+                if dims is not None:
+                    width, height = dims
+                    if width < min_width or height < min_height:
+                        summary.skipped_filtered += 1
+                        return (
+                            "skipped",
+                            None,
+                            size_bytes,
+                            f"below min dimensions ({width}x{height} < {min_width}x{min_height})",
+                        )
+
+            digest = hashlib.sha256(data).hexdigest()
+            async with hash_lock:
+                if digest in seen_hashes:
+                    summary.skipped_duplicate += 1
+                    return "duplicate", None, size_bytes, "duplicate content"
+                seen_hashes.add(digest)
+                filepath = build_unique_filepath(output_dir, url, ext, index)
+                filepath.write_bytes(data)
+                summary.saved += 1
+                summary.saved_images += 1
+                summary.total_bytes_saved += size_bytes
+                summary.saved_files.append(filepath)
+                return "saved", filepath.name, size_bytes, None
+
         async def fetch_image(index: int, url: str) -> DownloadEvent:
             nonlocal completed
             status_label = "failed"
@@ -164,28 +211,9 @@ async def download_media(
                             reason = "invalid inline data URI"
                         else:
                             data, ext = decoded
-                            size_bytes = len(data)
-                            if min_bytes > 0 and size_bytes < min_bytes:
-                                summary.skipped_small += 1
-                                status_label = "skipped"
-                                reason = f"below min size ({size_bytes} B < {min_bytes} B)"
-                            else:
-                                digest = hashlib.sha256(data).hexdigest()
-                                async with hash_lock:
-                                    if digest in seen_hashes:
-                                        summary.skipped_duplicate += 1
-                                        status_label = "duplicate"
-                                        reason = "duplicate content"
-                                    else:
-                                        seen_hashes.add(digest)
-                                        filepath = build_unique_filepath(output_dir, url, ext, index)
-                                        filepath.write_bytes(data)
-                                        filename = filepath.name
-                                        summary.saved += 1
-                                        summary.saved_images += 1
-                                        summary.total_bytes_saved += size_bytes
-                                        summary.saved_files.append(filepath)
-                                        status_label = "saved"
+                            status_label, filename, size_bytes, reason = await _save_image_bytes(
+                                index, url, data, ext
+                            )
                     else:
                         response = await client.get(url)
                         if response.status_code >= 400:
@@ -205,28 +233,9 @@ async def download_media(
                                 ctype = (response.headers.get("content-type") or "unknown").split(";")[0]
                                 reason = f"non-image ({ctype})"
                             else:
-                                size_bytes = len(data)
-                                if min_bytes > 0 and size_bytes < min_bytes:
-                                    summary.skipped_small += 1
-                                    status_label = "skipped"
-                                    reason = f"below min size ({size_bytes} B < {min_bytes} B)"
-                                else:
-                                    digest = hashlib.sha256(data).hexdigest()
-                                    async with hash_lock:
-                                        if digest in seen_hashes:
-                                            summary.skipped_duplicate += 1
-                                            status_label = "duplicate"
-                                            reason = "duplicate content"
-                                        else:
-                                            seen_hashes.add(digest)
-                                            filepath = build_unique_filepath(output_dir, url, ext, index)
-                                            filepath.write_bytes(data)
-                                            filename = filepath.name
-                                            summary.saved += 1
-                                            summary.saved_images += 1
-                                            summary.total_bytes_saved += size_bytes
-                                            summary.saved_files.append(filepath)
-                                            status_label = "saved"
+                                status_label, filename, size_bytes, reason = await _save_image_bytes(
+                                    index, str(response.url), data, ext
+                                )
             except Exception as exc:
                 summary.failed += 1
                 status_label = "failed"
@@ -284,6 +293,11 @@ async def download_media(
                                 status_label = "skipped"
                                 short_ct = (ctype or "unknown").split(";")[0]
                                 reason = f"non-video ({short_ct})"
+                            elif allowed_formats and ext.lower() not in allowed_formats:
+                                temp_path.unlink(missing_ok=True)
+                                summary.skipped_filtered += 1
+                                status_label = "skipped"
+                                reason = f"format {ext} excluded"
                             elif min_bytes > 0 and total_len < min_bytes:
                                 temp_path.unlink(missing_ok=True)
                                 summary.skipped_small += 1

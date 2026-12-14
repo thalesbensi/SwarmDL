@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import os
 import re
 import shutil
@@ -326,6 +327,36 @@ def find_ffmpeg_path() -> str | None:
                 if candidate.is_file():
                     return str(candidate)
     return None
+
+
+def parse_allowed_formats(raw: str | None) -> set[str] | None:
+    """Parse a comma-separated list of file extensions (e.g. 'jpg,png,webp') into normalized '.ext' forms."""
+    if not raw or not raw.strip():
+        return None
+    formats: set[str] = set()
+    for token in re.split(r"[\s,]+", raw.strip()):
+        cleaned = token.strip().lower().lstrip(".")
+        if not cleaned:
+            continue
+        if cleaned == "jpeg":
+            cleaned = "jpg"
+        elif cleaned == "tif":
+            cleaned = "tiff"
+        formats.add(f".{cleaned}")
+    return formats or None
+
+
+def get_image_dimensions(data: bytes, ext: str) -> tuple[int, int] | None:
+    """Return (width, height) for raster image bytes using Pillow, or None if unavailable."""
+    if ext.lower() == ".svg":
+        return None
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(data)) as img:
+            return img.size
+    except Exception:
+        return None
 
 
 def decode_data_uri(data_uri: str) -> tuple[bytes, str] | None:

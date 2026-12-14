@@ -39,7 +39,7 @@ from .queue_runner import (
     prepare_url_queue,
     run_bulk_queue,
 )
-from .utils import normalize_url, url_to_folder_name
+from .utils import normalize_url, parse_allowed_formats, url_to_folder_name
 
 console = Console()
 
@@ -125,6 +125,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Skip files smaller than this size in bytes (default: 0).",
     )
     parser.add_argument(
+        "--min-width",
+        type=int,
+        default=0,
+        help="Skip images narrower than this width in pixels (default: 0).",
+    )
+    parser.add_argument(
+        "--min-height",
+        type=int,
+        default=0,
+        help="Skip images shorter than this height in pixels (default: 0).",
+    )
+    parser.add_argument(
+        "--formats",
+        type=str,
+        default="",
+        help="Comma-separated allowed file extensions (e.g. 'jpg,png,webp,mp4').",
+    )
+    parser.add_argument(
         "--timeout",
         type=int,
         default=30,
@@ -162,6 +180,8 @@ def _print_summary(url: str, summary: DownloadSummary) -> None:
         table.add_row("Duplicates Skipped", str(summary.skipped_duplicate))
     if summary.skipped_small:
         table.add_row("Too Small Skipped", str(summary.skipped_small))
+    if summary.skipped_filtered:
+        table.add_row("Filtered Out", str(summary.skipped_filtered))
     if summary.skipped_invalid:
         table.add_row("Invalid Skipped", str(summary.skipped_invalid))
     if summary.failed:
@@ -385,6 +405,9 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
             cookies=extraction.cookies,
             concurrency=args.concurrency,
             min_bytes=args.min_bytes,
+            min_width=max(0, getattr(args, "min_width", 0)),
+            min_height=max(0, getattr(args, "min_height", 0)),
+            allowed_formats=parse_allowed_formats(getattr(args, "formats", "")),
             progress_callback=on_progress,
         )
 
@@ -549,6 +572,9 @@ async def scrape_bulk_urls(raw_urls: list[str], args: argparse.Namespace) -> int
                 scroll_passes=max(0, args.scrolls),
                 concurrency=args.concurrency,
                 min_bytes=args.min_bytes,
+                min_width=max(0, getattr(args, "min_width", 0)),
+                min_height=max(0, getattr(args, "min_height", 0)),
+                allowed_formats=parse_allowed_formats(getattr(args, "formats", "")),
                 timeout_ms=max(5, args.timeout) * 1000,
                 headed=args.headed,
                 on_worker_start=on_worker_start,

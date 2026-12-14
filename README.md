@@ -107,6 +107,9 @@ You can feed a batch of URLs in any of these ways:
 | `--scrolls` | `5` | Number of auto-scroll passes to trigger lazy-loaded media |
 | `--concurrency` | `8` | Maximum simultaneous downloads per worker |
 | `--min-bytes` | `0` | Skip files smaller than this size in bytes |
+| `--min-width` | `0` | Skip images narrower than this width in pixels |
+| `--min-height` | `0` | Skip images shorter than this height in pixels |
+| `--formats` | *(all)* | Comma-separated allowed file extensions (e.g. `jpg,png,webp,mp4`) |
 | `--timeout` | `30` | Page load timeout in seconds |
 | `--headed` | `false` | Show the Chromium browser window while scraping |
 | `-q, --quiet` | `false` | Hide per-file log lines and show only progress bar & summary |

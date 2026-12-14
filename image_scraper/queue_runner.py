@@ -112,6 +112,9 @@ async def run_bulk_queue(
     scroll_passes: int = 5,
     concurrency: int = 8,
     min_bytes: int = 0,
+    min_width: int = 0,
+    min_height: int = 0,
+    allowed_formats: set[str] | None = None,
     timeout_ms: int = 30_000,
     headed: bool = False,
     on_worker_start: Callable[[int, int, str], None] | None = None,
@@ -193,6 +196,9 @@ async def run_bulk_queue(
                                 cookies=extraction.cookies,
                                 concurrency=concurrency,
                                 min_bytes=min_bytes,
+                                min_width=min_width,
+                                min_height=min_height,
+                                allowed_formats=allowed_formats,
                                 progress_callback=(
                                     (lambda ev, _wid=worker_id, _u=extraction.page_url: on_job_progress(_wid, _u, ev))
                                     if on_job_progress

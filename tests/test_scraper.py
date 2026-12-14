@@ -21,8 +21,10 @@ from image_scraper.utils import (
     decode_data_uri,
     detect_image_extension,
     detect_video_extension,
+    get_image_dimensions,
     is_stream_url,
     normalize_url,
+    parse_allowed_formats,
     pick_best_srcset_url,
     url_to_folder_name,
 )
@@ -106,6 +108,12 @@ class UtilsTests(unittest.TestCase):
         self.assertEqual(valid, ["https://example.com/one", "https://example.com/two"])
         self.assertEqual(len(invalid), 1)
         self.assertEqual(invalid[0][0], "ftp://bad.example.com/file")
+
+    def test_parse_allowed_formats_and_dimensions(self) -> None:
+        self.assertEqual(parse_allowed_formats("jpeg, PNG, .webp"), {".jpg", ".png", ".webp"})
+        self.assertIsNone(parse_allowed_formats(""))
+        self.assertEqual(get_image_dimensions(PNG_1X1, ".png"), (1, 1))
+        self.assertIsNone(get_image_dimensions(SVG_SAMPLE, ".svg"))
 
 
 class _MockGalleryHandler(BaseHTTPRequestHandler):
@@ -238,6 +246,77 @@ class EndToEndScraperTests(unittest.TestCase):
 
                 self.assertEqual(len(list(folder_a.iterdir())), 5)
                 self.assertEqual(len(list(folder_b.iterdir())), 1)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_dimension_and_format_filtering(self) -> None:
+        import io
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 64), color=(10, 120, 200)).save(buf, format="PNG")
+        png_64x64 = buf.getvalue()
+
+        class _FilterHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+            def do_GET(self) -> None:  # noqa: N802
+                if self.path == "/filter-test":
+                    body = (
+                        b'<!doctype html><html><body>'
+                        b'<img src="/small.png" />'
+                        b'<img src="/large.png" />'
+                        b'<img src="/anim.gif" />'
+                        b'</body></html>'
+                    )
+                    self._send(200, "text/html", body)
+                elif self.path == "/small.png":
+                    self._send(200, "image/png", PNG_1X1)
+                elif self.path == "/large.png":
+                    self._send(200, "image/png", png_64x64)
+                elif self.path == "/anim.gif":
+                    self._send(200, "image/gif", GIF_1X1)
+                else:
+                    self._send(404, "text/plain", b"404")
+
+            def _send(self, code: int, ct: str, body: bytes) -> None:
+                self.send_response(code)
+                self.send_header("Content-Type", ct)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _FilterHandler)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                gallerie_dir = Path(tmp) / "gallerie"
+                parser = build_parser()
+                args = parser.parse_args(
+                    [
+                        "--output",
+                        str(gallerie_dir),
+                        "--scrolls",
+                        "0",
+                        "--min-width",
+                        "50",
+                        "--min-height",
+                        "50",
+                        "--formats",
+                        "png",
+                    ]
+                )
+                url = f"http://127.0.0.1:{port}/filter-test"
+                rc = asyncio.run(scrape_single_url(url, args))
+                self.assertEqual(rc, 0)
+
+                saved = list((gallerie_dir / url_to_folder_name(url)).iterdir())
+                self.assertEqual(len(saved), 1)
+                self.assertEqual(saved[0].name, "large.png")
         finally:
             server.shutdown()
             server.server_close()
