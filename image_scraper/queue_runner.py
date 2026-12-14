@@ -110,6 +110,7 @@ async def run_bulk_queue(
     workers: int = 3,
     media_mode: str = "all",
     scroll_passes: int = 5,
+    max_pages: int = 1,
     concurrency: int = 8,
     min_bytes: int = 0,
     min_width: int = 0,
@@ -154,6 +155,7 @@ async def run_bulk_queue(
                             url,
                             scroll_passes=max(0, scroll_passes),
                             timeout_ms=timeout_ms,
+                            max_pages=max(1, max_pages),
                             headed=headed,
                             browser=browser,
                             status_callback=(

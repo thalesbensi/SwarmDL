@@ -321,6 +321,62 @@ class EndToEndScraperTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_pagination_crawling(self) -> None:
+        class _PagedHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+            def do_GET(self) -> None:  # noqa: N802
+                if self.path == "/album/1":
+                    body = (
+                        b'<!doctype html><html><body>'
+                        b'<img src="/img/page1.png" />'
+                        b'<a rel="next" href="/album/2">Next</a>'
+                        b'</body></html>'
+                    )
+                    self._send(200, "text/html", body)
+                elif self.path == "/album/2":
+                    body = (
+                        b'<!doctype html><html><body>'
+                        b'<img src="/img/page2.png" />'
+                        b'</body></html>'
+                    )
+                    self._send(200, "text/html", body)
+                elif self.path == "/img/page1.png":
+                    self._send(200, "image/png", PNG_1X1)
+                elif self.path == "/img/page2.png":
+                    self._send(200, "image/png", PNG_RED)
+                else:
+                    self._send(404, "text/plain", b"404")
+
+            def _send(self, code: int, ct: str, body: bytes) -> None:
+                self.send_response(code)
+                self.send_header("Content-Type", ct)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _PagedHandler)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                gallerie_dir = Path(tmp) / "gallerie"
+                parser = build_parser()
+                args = parser.parse_args(
+                    ["--output", str(gallerie_dir), "--scrolls", "0", "--pages", "3"]
+                )
+                url = f"http://127.0.0.1:{port}/album/1"
+                rc = asyncio.run(scrape_single_url(url, args))
+                self.assertEqual(rc, 0)
+
+                saved_names = sorted(p.name for p in (gallerie_dir / url_to_folder_name(url)).iterdir())
+                self.assertEqual(saved_names, ["page1.png", "page2.png"])
+        finally:
+            server.shutdown()
+            server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

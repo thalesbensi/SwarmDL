@@ -96,6 +96,43 @@ EXTRACT_MEDIA_JS = r"""
 }
 """
 
+EXTRACT_NEXT_PAGE_JS = r"""
+() => {
+  // 1. Standard rel="next" on <link> or <a>
+  const relNext = document.querySelector('a[rel~="next"][href], link[rel~="next"][href]');
+  if (relNext) {
+    const href = relNext.getAttribute("href");
+    if (href && href.trim()) return href.trim();
+  }
+
+  // 2. Anchor with aria-label or title indicating next page
+  const nextWord = /\b(next(\s+page)?|pr[oó]xim[ao]|siguiente)\b/i;
+  const nextArrow = /^([>›»→]|next(\s+page)?(\s*[>›»→])?)$/i;
+
+  for (const a of document.querySelectorAll("a[href]")) {
+    const href = (a.getAttribute("href") || "").trim();
+    if (!href || href.startsWith("#") || href.startsWith("javascript:")) continue;
+    const aria = (a.getAttribute("aria-label") || "").trim();
+    const title = (a.getAttribute("title") || "").trim();
+    if (nextWord.test(aria) || nextWord.test(title)) {
+      return href;
+    }
+  }
+
+  // 3. Anchor with visible "Next" / "»" / "›" text
+  for (const a of document.querySelectorAll("a[href]")) {
+    const href = (a.getAttribute("href") || "").trim();
+    if (!href || href.startsWith("#") || href.startsWith("javascript:")) continue;
+    const text = (a.textContent || "").trim();
+    if (text && text.length <= 24 && nextArrow.test(text)) {
+      return href;
+    }
+  }
+
+  return null;
+}
+"""
+
 
 @dataclass
 class ExtractionResult:
@@ -105,6 +142,7 @@ class ExtractionResult:
     cookies: dict[str, str] = field(default_factory=dict)
     user_agent: str = ""
     source_counts: dict[str, int] = field(default_factory=dict)
+    pages_crawled: int = 1
 
 
 def _resolve_candidate(raw_val: str, final_url: str, *, allow_data: bool) -> str | None:
@@ -130,6 +168,7 @@ async def _extract_with_browser(
     scroll_passes: int,
     scroll_delay_ms: int,
     timeout_ms: int,
+    max_pages: int = 1,
     notify: Callable[[str], None],
 ) -> ExtractionResult:
     network_video_items: list[tuple[str, str]] = []
@@ -156,50 +195,6 @@ async def _extract_with_browser(
     page = await context.new_page()
     page.on("response", on_response)
 
-    try:
-        notify(f"Loading {url}...")
-        await page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
-        notify(f"Page loaded: {page.url}")
-
-        # Wait briefly for initial dynamic content / XHR requests
-        try:
-            await page.wait_for_load_state("networkidle", timeout=min(timeout_ms, 8000))
-        except PlaywrightTimeoutError:
-            notify("Network still active; continuing after initial wait...")
-
-        # Auto-scroll to trigger IntersectionObserver & lazy-loaded galleries
-        if scroll_passes > 0:
-            last_height = await page.evaluate("() => document.body ? document.body.scrollHeight : 0")
-            for i in range(scroll_passes):
-                notify(f"Scrolling page ({i + 1}/{scroll_passes}, height: {last_height}px)...")
-                await page.evaluate("() => window.scrollBy(0, Math.floor(window.innerHeight * 0.9))")
-                await asyncio.sleep(scroll_delay_ms / 1000.0)
-                new_height = await page.evaluate("() => document.body ? document.body.scrollHeight : 0")
-                at_bottom = await page.evaluate(
-                    "() => (window.innerHeight + window.scrollY) >= (document.body ? document.body.scrollHeight : 0) - 5"
-                )
-                if at_bottom and new_height == last_height and i >= 1:
-                    notify("Reached bottom of page.")
-                    break
-                last_height = new_height
-
-            # Scroll back to top and wait briefly for any triggered network media
-            await page.evaluate("() => window.scrollTo(0, 0)")
-            try:
-                await page.wait_for_load_state("networkidle", timeout=3000)
-            except PlaywrightTimeoutError:
-                pass
-
-        notify("Scanning DOM for image and video sources...")
-        raw_items: list[Any] = await page.evaluate(EXTRACT_MEDIA_JS)
-        final_url = page.url
-        user_agent = await page.evaluate("() => navigator.userAgent")
-        raw_cookies = await context.cookies()
-        cookies = {c["name"]: c["value"] for c in raw_cookies}
-    finally:
-        await context.close()
-
-    # Resolve, normalize, and deduplicate while preserving order
     seen_images: set[str] = set()
     seen_videos: set[str] = set()
     image_urls: list[str] = []
@@ -213,36 +208,110 @@ async def _extract_with_browser(
         "stream": 0,
     }
 
-    for item in raw_items:
-        if not isinstance(item, dict):
-            continue
-        item_type = item.get("type")
-        raw_val = str(item.get("value", "")).strip()
-        kind = str(item.get("kind", "image"))
-        source = str(item.get("source", "img"))
+    visited_pages: set[str] = set()
+    current_url = url
+    first_final_url = url
+    pages_crawled = 0
+    total_pages_limit = max(1, max_pages)
+    start_host = urlparse(url).netloc.lower()
 
-        candidate: str | None = None
-        if item_type == "srcset":
-            candidate = pick_best_srcset_url(raw_val, base_url=final_url)
-            if candidate and not candidate.startswith("data:"):
-                candidate = candidate.split("#", 1)[0]
-        elif item_type == "url":
-            candidate = _resolve_candidate(raw_val, final_url, allow_data=(kind == "image"))
+    try:
+        while current_url and pages_crawled < total_pages_limit:
+            normalized_current = current_url.split("#", 1)[0]
+            if normalized_current in visited_pages:
+                break
+            visited_pages.add(normalized_current)
+            pages_crawled += 1
 
-        if not candidate:
-            continue
+            page_prefix = f"[Page {pages_crawled}/{total_pages_limit}] " if total_pages_limit > 1 else ""
+            notify(f"{page_prefix}Loading {current_url}...")
+            await page.goto(current_url, wait_until="domcontentloaded", timeout=timeout_ms)
+            final_url = page.url
+            visited_pages.add(final_url.split("#", 1)[0])
+            if pages_crawled == 1:
+                first_final_url = final_url
+                start_host = urlparse(final_url).netloc.lower()
+            notify(f"{page_prefix}Page loaded: {final_url}")
 
-        if kind == "video":
-            if candidate not in seen_videos:
-                seen_videos.add(candidate)
-                video_urls.append(candidate)
-                bucket = "stream" if is_stream_url(candidate) else "video"
-                source_counts[bucket] = source_counts.get(bucket, 0) + 1
-        else:
-            if candidate not in seen_images:
-                seen_images.add(candidate)
-                image_urls.append(candidate)
-                source_counts[source] = source_counts.get(source, 0) + 1
+            # Wait briefly for initial dynamic content / XHR requests
+            try:
+                await page.wait_for_load_state("networkidle", timeout=min(timeout_ms, 8000))
+            except PlaywrightTimeoutError:
+                notify(f"{page_prefix}Network still active; continuing after initial wait...")
+
+            # Auto-scroll to trigger IntersectionObserver & lazy-loaded galleries
+            if scroll_passes > 0:
+                last_height = await page.evaluate("() => document.body ? document.body.scrollHeight : 0")
+                for i in range(scroll_passes):
+                    notify(f"{page_prefix}Scrolling page ({i + 1}/{scroll_passes}, height: {last_height}px)...")
+                    await page.evaluate("() => window.scrollBy(0, Math.floor(window.innerHeight * 0.9))")
+                    await asyncio.sleep(scroll_delay_ms / 1000.0)
+                    new_height = await page.evaluate("() => document.body ? document.body.scrollHeight : 0")
+                    at_bottom = await page.evaluate(
+                        "() => (window.innerHeight + window.scrollY) >= (document.body ? document.body.scrollHeight : 0) - 5"
+                    )
+                    if at_bottom and new_height == last_height and i >= 1:
+                        notify(f"{page_prefix}Reached bottom of page.")
+                        break
+                    last_height = new_height
+
+                # Scroll back to top and wait briefly for any triggered network media
+                await page.evaluate("() => window.scrollTo(0, 0)")
+                try:
+                    await page.wait_for_load_state("networkidle", timeout=3000)
+                except PlaywrightTimeoutError:
+                    pass
+
+            notify(f"{page_prefix}Scanning DOM for image and video sources...")
+            raw_items: list[Any] = await page.evaluate(EXTRACT_MEDIA_JS)
+
+            for item in raw_items:
+                if not isinstance(item, dict):
+                    continue
+                item_type = item.get("type")
+                raw_val = str(item.get("value", "")).strip()
+                kind = str(item.get("kind", "image"))
+                source = str(item.get("source", "img"))
+
+                candidate: str | None = None
+                if item_type == "srcset":
+                    candidate = pick_best_srcset_url(raw_val, base_url=final_url)
+                    if candidate and not candidate.startswith("data:"):
+                        candidate = candidate.split("#", 1)[0]
+                elif item_type == "url":
+                    candidate = _resolve_candidate(raw_val, final_url, allow_data=(kind == "image"))
+
+                if not candidate:
+                    continue
+
+                if kind == "video":
+                    if candidate not in seen_videos:
+                        seen_videos.add(candidate)
+                        video_urls.append(candidate)
+                        bucket = "stream" if is_stream_url(candidate) else "video"
+                        source_counts[bucket] = source_counts.get(bucket, 0) + 1
+                else:
+                    if candidate not in seen_images:
+                        seen_images.add(candidate)
+                        image_urls.append(candidate)
+                        source_counts[source] = source_counts.get(source, 0) + 1
+
+            # Follow pagination "Next" link if more pages requested
+            if pages_crawled < total_pages_limit:
+                next_href: str | None = await page.evaluate(EXTRACT_NEXT_PAGE_JS)
+                if next_href:
+                    next_url = urljoin(final_url, next_href).split("#", 1)[0]
+                    if urlparse(next_url).netloc.lower() == start_host and next_url not in visited_pages:
+                        notify(f"Following next page link -> {next_url}")
+                        current_url = next_url
+                        continue
+                break
+
+        user_agent = await page.evaluate("() => navigator.userAgent")
+        raw_cookies = await context.cookies()
+        cookies = {c["name"]: c["value"] for c in raw_cookies}
+    finally:
+        await context.close()
 
     # Merge network-intercepted videos and streams
     for net_url, bucket in network_video_items:
@@ -253,12 +322,13 @@ async def _extract_with_browser(
             source_counts[bucket] = source_counts.get(bucket, 0) + 1
 
     return ExtractionResult(
-        page_url=final_url,
+        page_url=first_final_url,
         image_urls=image_urls,
         video_urls=video_urls,
         cookies=cookies,
         user_agent=user_agent,
         source_counts=source_counts,
+        pages_crawled=pages_crawled,
     )
 
 
@@ -268,6 +338,7 @@ async def extract_media_from_url(
     scroll_passes: int = 5,
     scroll_delay_ms: int = 800,
     timeout_ms: int = 30_000,
+    max_pages: int = 1,
     headed: bool = False,
     browser: Browser | None = None,
     status_callback: Callable[[str], None] | None = None,
@@ -289,6 +360,7 @@ async def extract_media_from_url(
             scroll_passes=scroll_passes,
             scroll_delay_ms=scroll_delay_ms,
             timeout_ms=timeout_ms,
+            max_pages=max_pages,
             notify=notify,
         )
 
@@ -302,6 +374,7 @@ async def extract_media_from_url(
                 scroll_passes=scroll_passes,
                 scroll_delay_ms=scroll_delay_ms,
                 timeout_ms=timeout_ms,
+                max_pages=max_pages,
                 notify=notify,
             )
         finally:

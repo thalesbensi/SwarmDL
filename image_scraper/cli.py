@@ -113,6 +113,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Number of auto-scroll passes to trigger lazy-loaded media (default: 5).",
     )
     parser.add_argument(
+        "--pages",
+        type=int,
+        default=1,
+        help="Max pages to crawl per URL by following pagination 'Next' links (default: 1).",
+    )
+    parser.add_argument(
         "--concurrency",
         type=int,
         default=8,
@@ -289,6 +295,7 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
                 url,
                 scroll_passes=max(0, args.scrolls),
                 timeout_ms=max(5, args.timeout) * 1000,
+                max_pages=max(1, getattr(args, "pages", 1)),
                 headed=args.headed,
                 status_callback=on_status,
             )
@@ -570,6 +577,7 @@ async def scrape_bulk_urls(raw_urls: list[str], args: argparse.Namespace) -> int
                 workers=worker_count,
                 media_mode=media_mode,
                 scroll_passes=max(0, args.scrolls),
+                max_pages=max(1, getattr(args, "pages", 1)),
                 concurrency=args.concurrency,
                 min_bytes=args.min_bytes,
                 min_width=max(0, getattr(args, "min_width", 0)),

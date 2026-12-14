@@ -105,6 +105,7 @@ You can feed a batch of URLs in any of these ways:
 | `-o, --output` | `gallerie` | Base output folder |
 | `--media` | `all` | Media types to download: `all`, `images`, or `videos` |
 | `--scrolls` | `5` | Number of auto-scroll passes to trigger lazy-loaded media |
+| `--pages` | `1` | Max pages to crawl per URL by following pagination "Next" links |
 | `--concurrency` | `8` | Maximum simultaneous downloads per worker |
 | `--min-bytes` | `0` | Skip files smaller than this size in bytes |
 | `--min-width` | `0` | Skip images narrower than this width in pixels |
