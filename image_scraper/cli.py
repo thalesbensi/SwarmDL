@@ -31,6 +31,7 @@ from .downloader import (
     has_ytdlp_extractor,
 )
 from .extractor import extract_media_from_url
+from .gallery_index import build_gallery_index, update_manifest
 from .queue_runner import (
     JobResult,
     format_source_breakdown,
@@ -180,6 +181,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--quiet",
         action="store_true",
         help="Hide per-file log lines and only show the progress bar and summary.",
+    )
+    parser.add_argument(
+        "--no-index",
+        action="store_true",
+        help="Skip updating gallerie/manifest.json and gallerie/index.html after scraping.",
     )
     return parser
 
@@ -438,6 +444,17 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
             progress_callback=on_progress,
         )
 
+    if summary.saved > 0 and not getattr(args, "no_index", False):
+        update_manifest(
+            args.output,
+            dest_dir.name,
+            source_url=extraction.page_url,
+            pages_crawled=extraction.pages_crawled,
+        )
+        index_path = build_gallery_index(args.output)
+        if not args.quiet:
+            _log(console, "INDEX", "cyan", f"Updated gallery viewer: [bold]{escape(str(index_path.resolve()))}[/bold]")
+
     _print_summary(extraction.page_url, summary)
     return 0
 
@@ -624,6 +641,17 @@ async def scrape_bulk_urls(raw_urls: list[str], args: argparse.Namespace) -> int
                 )
             return 1
 
+    if not getattr(args, "no_index", False):
+        saved_any = False
+        for res in results:
+            if res.status == "ok" and res.summary and res.summary.saved > 0 and res.output_dir:
+                update_manifest(args.output, res.output_dir.name, source_url=res.url)
+                saved_any = True
+        if saved_any:
+            index_path = build_gallery_index(args.output)
+            if not args.quiet:
+                _log(console, "INDEX", "cyan", f"Updated gallery viewer: [bold]{escape(str(index_path.resolve()))}[/bold]")
+
     _print_bulk_summary(results, args.output)
     return 0 if all(r.status != "failed" for r in results) else 1
 
@@ -656,6 +684,7 @@ async def _run_interactive(args: argparse.Namespace) -> int:
             "  • Type [bold]bulk[/bold] to paste a multi-line list of URLs\n"
             "  • Type [bold]file <path>[/bold] to queue URLs from a text file (e.g. [dim]file urls.txt[/dim])\n"
             "  • Type [bold]workers <n>[/bold] to change concurrent worker count\n"
+            "  • Type [bold]index[/bold] to rebuild the offline HTML gallery viewer\n"
             "  • Type [bold]q[/bold] or press [bold]Ctrl+C[/bold] to exit",
             border_style="cyan",
         )
@@ -699,6 +728,11 @@ async def _run_interactive(args: argparse.Namespace) -> int:
                 console.print(f"[yellow]No URLs found in {escape(str(file_path))}[/yellow]")
                 continue
             await scrape_bulk_urls(file_urls, args)
+            continue
+
+        if lower == "index":
+            index_path = build_gallery_index(args.output)
+            console.print(f"[green]Rebuilt gallery index:[/green] [bold]{escape(str(index_path.resolve()))}[/bold]")
             continue
 
         if lower.startswith("workers "):

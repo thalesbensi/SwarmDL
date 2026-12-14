@@ -500,6 +500,44 @@ class EndToEndScraperTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_gallery_index_and_manifest_generation(self) -> None:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _MockGalleryHandler)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                gallerie_dir = Path(tmp) / "gallerie"
+                parser = build_parser()
+                args = parser.parse_args(["--output", str(gallerie_dir), "--scrolls", "0"])
+                url = f"http://127.0.0.1:{port}/gallery-a"
+
+                rc = asyncio.run(scrape_single_url(url, args))
+                self.assertEqual(rc, 0)
+
+                index_path = gallerie_dir / "index.html"
+                manifest_path = gallerie_dir / "manifest.json"
+                self.assertTrue(index_path.is_file())
+                self.assertTrue(manifest_path.is_file())
+
+                html_text = index_path.read_text(encoding="utf-8")
+                self.assertIn("SwarmDL Gallery", html_text)
+                self.assertIn("photo.png", html_text)
+                self.assertIn("<video", html_text)
+                self.assertIn("clip.mp4", html_text)
+
+                # Verify --no-index skips creating index.html
+                gallerie_no_idx = Path(tmp) / "gallerie_noindex"
+                args_no_idx = parser.parse_args(
+                    ["--output", str(gallerie_no_idx), "--scrolls", "0", "--no-index"]
+                )
+                rc2 = asyncio.run(scrape_single_url(url, args_no_idx))
+                self.assertEqual(rc2, 0)
+                self.assertFalse((gallerie_no_idx / "index.html").exists())
+        finally:
+            server.shutdown()
+            server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

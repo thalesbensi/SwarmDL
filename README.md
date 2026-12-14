@@ -13,7 +13,8 @@ A terminal-based Python **image and video scraper** powered by **Playwright**, *
   - **Direct videos**: `<video>`, `<video><source>`, `og:video` / `twitter:player:stream`, and network-intercepted `.mp4`, `.webm`, `.mov`, `.m4v`, `.ogv`, `.mkv`, `.avi` files.
   - **Streams & platforms**: HLS (`.m3u8`), DASH (`.mpd`), and supported `yt-dlp` platforms (YouTube, Vimeo, Reddit, TikTok, etc.), automatically using Playwright's bundled `ffmpeg` when available.
 - **Live log feedback & progress bar**: timestamped `[INFO]`, `[FOUND]`, `[SAVED]`, `[DUP]`, `[SKIP]`, and `[FAIL]` logs above a live progress bar with real-time counters and a final summary table.
-- **Smart downloading**: reuses browser cookies and `Referer`, streams large video files to disk, detects file extensions from headers/magic bytes, and skips duplicate files via SHA-256 hashing.
+- **Smart downloading**: reuses browser cookies and `Referer`, streams large video files to disk, detects file extensions from headers/magic bytes, filters by resolution/format, auto-converts raster images, and skips duplicate files via SHA-256 hashing.
+- **Offline HTML gallery viewer**: automatically generates `gallerie/index.html` and `gallerie/manifest.json` so you can browse, search, and zoom all downloaded images and videos locally in your browser.
 - **Windows quick launcher**: includes `swarmdl.bat` for double-click or terminal use with UTF-8 output enabled.
 
 ## Requirements
@@ -117,6 +118,7 @@ You can feed a batch of URLs in any of these ways:
 | `--cookies` | *(none)* | Path to a Netscape `cookies.txt` file for authenticated sites |
 | `--user-data-dir` | *(none)* | Path to a Chromium profile directory to reuse a logged-in session |
 | `-q, --quiet` | `false` | Hide per-file log lines and show only progress bar & summary |
+| `--no-index` | `false` | Skip updating `gallerie/index.html` and `gallerie/manifest.json` |
 
 ## Output Structure
 
@@ -124,6 +126,8 @@ Each scraped URL is saved in its own subfolder inside `gallerie/`:
 
 ```text
 gallerie/
+├── index.html              # Offline gallery viewer (search, filter, lightbox)
+├── manifest.json           # Scraped URL metadata
 ├── example.com/
 │   ├── hero.jpg
 │   └── banner.png
@@ -142,9 +146,10 @@ SwarmDL/
 ├── image_scraper/
 │   ├── cli.py              # Interactive prompt, bulk CLI, live logs & summaries
 │   ├── queue_runner.py     # Bulk URL queue & concurrent Playwright workers
-│   ├── extractor.py        # Playwright DOM & network media extraction
+│   ├── extractor.py        # Playwright DOM, pagination & network media extraction
 │   ├── downloader.py       # Async image/video downloader & yt-dlp integration
-│   └── utils.py            # URL normalization, folder naming & format detection
+│   ├── gallery_index.py    # Offline HTML gallery viewer & manifest generator
+│   └── utils.py            # URL normalization, cookies, filtering & image conversion
 └── tests/
     └── test_scraper.py     # Unit & end-to-end Playwright tests
 ```
