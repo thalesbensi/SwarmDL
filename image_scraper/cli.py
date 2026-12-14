@@ -1279,7 +1279,9 @@ async def _run_interactive(args: argparse.Namespace) -> int:
             "  • Type [bold]config[/bold] to view all current settings\n"
             "  • Type [bold]set <option> <value>[/bold] to change any setting live (e.g. [dim]set pages 3[/dim], [dim]set convert jpg[/dim])\n"
             "  • Type [bold]save[/bold] / [bold]reset[/bold] or [bold]preset save|load|list|delete <name>[/bold] to manage presets\n"
-            "  • Type [bold]index[/bold], [bold]open[/bold] (gallery), [bold]open-last[/bold], [bold]list[/bold]/[bold]stats[/bold], [bold]dedupe[/bold], [bold]zip [folder][/bold], or [bold]web[/bold]\n"
+            "  • Type [bold]web[/bold] to launch the Local Web UI dashboard ([dim]http://127.0.0.1:"
+            f"{getattr(args, 'port', 8765)}[/dim])\n"
+            "  • Type [bold]index[/bold], [bold]open[/bold] (gallery), [bold]open-last[/bold], [bold]list[/bold]/[bold]stats[/bold], [bold]dedupe[/bold], or [bold]zip [folder][/bold]\n"
             "  • Type [bold]q[/bold] or press [bold]Ctrl+C[/bold] to exit",
             border_style="cyan",
         )
