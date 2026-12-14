@@ -40,6 +40,55 @@ def update_manifest(
     return manifest_path
 
 
+def collect_gallery_stats(base_dir: Path) -> list[dict[str, object]]:
+    """Collect per-folder image/video counts, byte sizes, and manifest metadata inside base_dir."""
+    if not base_dir.is_dir():
+        return []
+
+    manifest_path = base_dir / "manifest.json"
+    manifest: dict[str, dict[str, object]] = {}
+    if manifest_path.is_file():
+        try:
+            loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                manifest = loaded
+        except Exception:
+            manifest = {}
+
+    rows: list[dict[str, object]] = []
+    for subdir in sorted((p for p in base_dir.iterdir() if p.is_dir()), key=lambda p: p.name.lower()):
+        img_count = 0
+        vid_count = 0
+        other_count = 0
+        total_bytes = 0
+        for file_path in subdir.iterdir():
+            if not file_path.is_file():
+                continue
+            ext = file_path.suffix.lower()
+            total_bytes += file_path.stat().st_size
+            if ext in KNOWN_IMAGE_EXTS:
+                img_count += 1
+            elif ext in KNOWN_VIDEO_EXTS:
+                vid_count += 1
+            else:
+                other_count += 1
+
+        meta = manifest.get(subdir.name, {})
+        rows.append(
+            {
+                "name": subdir.name,
+                "images": img_count,
+                "videos": vid_count,
+                "other": other_count,
+                "bytes": total_bytes,
+                "has_zip": (base_dir / f"{subdir.name}.zip").is_file(),
+                "source_url": str(meta.get("source_url", "")),
+                "scraped_at": str(meta.get("scraped_at", "")),
+            }
+        )
+    return rows
+
+
 def build_gallery_index(base_dir: Path) -> Path:
     """Scan base_dir and generate a self-contained offline index.html gallery viewer."""
     base_dir.mkdir(parents=True, exist_ok=True)

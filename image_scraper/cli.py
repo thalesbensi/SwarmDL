@@ -44,7 +44,7 @@ from .downloader import (
     has_ytdlp_extractor,
 )
 from .extractor import extract_media_from_url
-from .gallery_index import build_gallery_index, update_manifest
+from .gallery_index import build_gallery_index, collect_gallery_stats, update_manifest
 from .queue_runner import (
     JobResult,
     format_source_breakdown,
@@ -274,6 +274,11 @@ def build_parser() -> argparse.ArgumentParser:
         dest="zip_output",
         action="store_true",
         help="Pack each scraped folder into a .zip archive inside <output>/.",
+    )
+    parser.add_argument(
+        "--stats",
+        action="store_true",
+        help="Show a summary table of all downloaded folders and storage usage in <output>/, then exit.",
     )
     return parser
 
@@ -1019,6 +1024,54 @@ def apply_interactive_setting(args: argparse.Namespace, key: str, raw_value: str
     )
 
 
+def _print_gallery_stats(base_dir: Path) -> None:
+    rows = collect_gallery_stats(base_dir)
+    if not rows:
+        console.print(f"[dim]No downloaded folders found in {escape(str(base_dir.resolve()))}.[/dim]")
+        return
+
+    table = Table(title=f"Gallery Folders ({base_dir})", show_lines=False)
+    table.add_column("#", justify="right", style="dim")
+    table.add_column("Folder", style="bold cyan", overflow="fold")
+    table.add_column("Images", justify="right")
+    table.add_column("Videos", justify="right")
+    table.add_column("Size", justify="right")
+    table.add_column("ZIP", justify="center")
+    table.add_column("Source URL", style="dim", overflow="fold")
+
+    total_imgs = 0
+    total_vids = 0
+    total_bytes = 0
+
+    for idx, row in enumerate(rows, start=1):
+        imgs = int(row["images"])  # type: ignore[arg-type]
+        vids = int(row["videos"])  # type: ignore[arg-type]
+        size = int(row["bytes"])  # type: ignore[arg-type]
+        total_imgs += imgs
+        total_vids += vids
+        total_bytes += size
+        table.add_row(
+            str(idx),
+            escape(str(row["name"])),
+            str(imgs),
+            str(vids),
+            _format_bytes(size),
+            "[green]yes[/green]" if row["has_zip"] else "[dim]-[/dim]",
+            escape(_short_url(str(row["source_url"]), 44)) if row["source_url"] else "-",
+        )
+
+    console.print(table)
+    console.print(
+        Panel.fit(
+            f"[bold cyan]{len(rows)} folder(s)[/bold cyan]  |  "
+            f"[bold green]{total_imgs} image(s)[/bold green]  |  "
+            f"[bold magenta]{total_vids} video(s)[/bold magenta]  |  "
+            f"[bold]Total: {_format_bytes(total_bytes)}[/bold]",
+            border_style="cyan",
+        )
+    )
+
+
 def _print_config(args: argparse.Namespace) -> None:
     table = Table(title="Current SwarmDL Settings", show_header=True)
     table.add_column("Option", style="bold cyan")
@@ -1065,7 +1118,7 @@ async def _run_interactive(args: argparse.Namespace) -> int:
             "  • Type [bold]config[/bold] to view all current settings\n"
             "  • Type [bold]set <option> <value>[/bold] to change any setting live (e.g. [dim]set pages 3[/dim], [dim]set convert jpg[/dim])\n"
             "  • Type [bold]save[/bold] / [bold]reset[/bold] or [bold]preset save|load|list|delete <name>[/bold] to manage presets\n"
-            "  • Type [bold]index[/bold], [bold]open[/bold] (gallery in browser), [bold]open-last[/bold], or [bold]zip [folder][/bold]\n"
+            "  • Type [bold]index[/bold], [bold]open[/bold] (gallery in browser), [bold]open-last[/bold], [bold]list[/bold]/[bold]stats[/bold], or [bold]zip [folder][/bold]\n"
             "  • Type [bold]q[/bold] or press [bold]Ctrl+C[/bold] to exit",
             border_style="cyan",
         )
@@ -1203,6 +1256,10 @@ async def _run_interactive(args: argparse.Namespace) -> int:
             await scrape_bulk_urls(retry_urls, args)
             continue
 
+        if lower in {"list", "ls", "stats"}:
+            _print_gallery_stats(args.output)
+            continue
+
         if lower == "zip" or lower.startswith("zip "):
             target_arg = raw_input[3:].strip().strip('"').strip("'")
             if target_arg:
@@ -1283,6 +1340,10 @@ def main(argv: list[str] | None = None) -> int:
         except KeyError as exc:
             console.print(f"[bold red]{escape(str(exc))}[/bold red]")
             return 1
+
+    if getattr(args, "stats", False):
+        _print_gallery_stats(args.output)
+        return 0
 
     collected_urls: list[str] = []
     if getattr(args, "retry_failed", False):

@@ -27,6 +27,7 @@ from image_scraper.config_store import (
     save_preset,
 )
 from image_scraper.downloader import has_ytdlp_extractor
+from image_scraper.gallery_index import collect_gallery_stats, update_manifest
 from image_scraper.queue_runner import (
     load_failed_urls,
     load_urls_from_file,
@@ -315,6 +316,25 @@ class UtilsTests(unittest.TestCase):
         args = parser.parse_args([])
         apply_interactive_setting(args, "zip", "on")
         self.assertTrue(args.zip_output)
+
+    def test_collect_gallery_stats(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "gallerie"
+            f1 = base / "site_a"
+            f1.mkdir(parents=True)
+            (f1 / "pic.png").write_bytes(PNG_1X1)
+            (f1 / "clip.mp4").write_bytes(MP4_SAMPLE)
+            zip_folder(f1)
+            update_manifest(base, "site_a", source_url="https://site-a.test/gallery")
+
+            rows = collect_gallery_stats(base)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["name"], "site_a")
+            self.assertEqual(rows[0]["images"], 1)
+            self.assertEqual(rows[0]["videos"], 1)
+            self.assertEqual(rows[0]["bytes"], len(PNG_1X1) + len(MP4_SAMPLE))
+            self.assertTrue(rows[0]["has_zip"])
+            self.assertEqual(rows[0]["source_url"], "https://site-a.test/gallery")
 
 
 class _MockGalleryHandler(BaseHTTPRequestHandler):
