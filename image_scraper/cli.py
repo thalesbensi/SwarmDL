@@ -24,6 +24,16 @@ from rich.progress import (
 from rich.prompt import Prompt
 from rich.table import Table
 
+from .config_store import (
+    apply_settings_dict,
+    clear_defaults,
+    delete_preset,
+    list_presets,
+    load_defaults,
+    load_preset,
+    save_defaults,
+    save_preset,
+)
 from .downloader import (
     DownloadEvent,
     DownloadSummary,
@@ -186,6 +196,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-index",
         action="store_true",
         help="Skip updating gallerie/manifest.json and gallerie/index.html after scraping.",
+    )
+    parser.add_argument(
+        "--preset",
+        type=str,
+        default=None,
+        help="Load a saved named preset from ~/.swarmdl_config.json.",
     )
     return parser
 
@@ -855,6 +871,7 @@ async def _run_interactive(args: argparse.Namespace) -> int:
             "  • Type [bold]file <path>[/bold] to queue URLs from a text file (e.g. [dim]file urls.txt[/dim])\n"
             "  • Type [bold]config[/bold] to view all current settings\n"
             "  • Type [bold]set <option> <value>[/bold] to change any setting live (e.g. [dim]set pages 3[/dim], [dim]set convert jpg[/dim])\n"
+            "  • Type [bold]save[/bold] / [bold]reset[/bold] or [bold]preset save|load|list|delete <name>[/bold] to manage presets\n"
             "  • Type [bold]index[/bold] to rebuild the offline HTML gallery viewer\n"
             "  • Type [bold]q[/bold] or press [bold]Ctrl+C[/bold] to exit",
             border_style="cyan",
@@ -878,6 +895,70 @@ async def _run_interactive(args: argparse.Namespace) -> int:
 
         if lower in {"config", "settings", "help"}:
             _print_config(args)
+            continue
+
+        if lower == "save":
+            cfg_path = save_defaults(args)
+            console.print(f"[green]Saved current settings as defaults:[/green] [dim]{escape(str(cfg_path))}[/dim]")
+            continue
+
+        if lower in {"reset", "reset defaults"}:
+            fresh = build_parser().parse_args([])
+            for field, val in vars(fresh).items():
+                if field not in {"urls", "file", "preset"}:
+                    setattr(args, field, val)
+            if lower == "reset defaults":
+                clear_defaults()
+                console.print("[green]Reset session settings and cleared saved defaults.[/green]")
+            else:
+                console.print("[green]Reset session settings to built-in defaults.[/green]")
+            continue
+
+        if lower == "preset" or lower.startswith("preset "):
+            parts = raw_input.split(maxsplit=2)
+            sub = parts[1].lower() if len(parts) >= 2 else "list"
+            if sub == "list":
+                names = list_presets()
+                if names:
+                    console.print(f"[cyan]Saved presets:[/cyan] {', '.join(f'[bold]{escape(n)}[/bold]' for n in names)}")
+                else:
+                    console.print("[dim]No presets saved yet. Save one with:[/dim] [bold]preset save <name>[/bold]")
+            elif sub == "save" and len(parts) == 3:
+                try:
+                    save_preset(parts[2], args)
+                    console.print(f"[green]Saved preset:[/green] [bold]{escape(parts[2].strip().lower())}[/bold]")
+                except ValueError as exc:
+                    console.print(f"[bold red]Error:[/bold red] {escape(str(exc))}")
+            elif sub == "load" and len(parts) == 3:
+                try:
+                    preset_data = load_preset(parts[2])
+                    apply_settings_dict(args, preset_data)
+                    console.print(f"[green]Loaded preset:[/green] [bold]{escape(parts[2].strip().lower())}[/bold]")
+                except KeyError as exc:
+                    console.print(f"[bold red]{escape(str(exc))}[/bold red]")
+            elif sub in {"delete", "del", "rm"} and len(parts) == 3:
+                if delete_preset(parts[2]):
+                    console.print(f"[green]Deleted preset:[/green] [bold]{escape(parts[2].strip().lower())}[/bold]")
+                else:
+                    console.print(f"[yellow]Preset not found:[/yellow] {escape(parts[2])}")
+            elif len(parts) == 2:
+                # Shorthand: `preset <name>` loads the preset directly
+                try:
+                    preset_data = load_preset(parts[1])
+                    apply_settings_dict(args, preset_data)
+                    console.print(f"[green]Loaded preset:[/green] [bold]{escape(parts[1].strip().lower())}[/bold]")
+                except KeyError:
+                    console.print(
+                        "[yellow]Usage:[/yellow] [bold]preset list[/bold] | "
+                        "[bold]preset save <name>[/bold] | [bold]preset load <name>[/bold] | "
+                        "[bold]preset delete <name>[/bold]"
+                    )
+            else:
+                console.print(
+                    "[yellow]Usage:[/yellow] [bold]preset list[/bold] | "
+                    "[bold]preset save <name>[/bold] | [bold]preset load <name>[/bold] | "
+                    "[bold]preset delete <name>[/bold]"
+                )
             continue
 
         if lower == "set" or lower.startswith("set "):
@@ -943,7 +1024,21 @@ async def _run_interactive(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
+    defaults_ns = parser.parse_args([])
     args = parser.parse_args(argv)
+
+    # Apply saved defaults, then optional named preset (preserving explicit CLI flags)
+    saved_defaults = load_defaults()
+    if saved_defaults:
+        apply_settings_dict(args, saved_defaults, only_unset_vs=defaults_ns)
+
+    if args.preset:
+        try:
+            preset_data = load_preset(args.preset)
+            apply_settings_dict(args, preset_data, only_unset_vs=defaults_ns)
+        except KeyError as exc:
+            console.print(f"[bold red]{escape(str(exc))}[/bold red]")
+            return 1
 
     collected_urls: list[str] = []
     if args.file:

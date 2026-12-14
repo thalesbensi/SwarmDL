@@ -16,6 +16,16 @@ from image_scraper.cli import (
     scrape_bulk_urls,
     scrape_single_url,
 )
+from image_scraper.config_store import (
+    apply_settings_dict,
+    clear_defaults,
+    delete_preset,
+    list_presets,
+    load_defaults,
+    load_preset,
+    save_defaults,
+    save_preset,
+)
 from image_scraper.downloader import has_ytdlp_extractor
 from image_scraper.queue_runner import (
     load_urls_from_file,
@@ -181,6 +191,37 @@ class UtilsTests(unittest.TestCase):
             apply_interactive_setting(args, "unknown-opt", "123")
         with self.assertRaises(ValueError):
             apply_interactive_setting(args, "pages", "0")
+
+    def test_persistent_config_and_presets(self) -> None:
+        parser = build_parser()
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "swarmdl_config.json"
+            args = parser.parse_args(["--workers", "5", "--min-width", "1200", "--convert", "jpg"])
+            save_defaults(args, cfg)
+
+            loaded_defaults = load_defaults(cfg)
+            fresh = parser.parse_args([])
+            defaults_ns = parser.parse_args([])
+            apply_settings_dict(fresh, loaded_defaults, only_unset_vs=defaults_ns)
+            self.assertEqual(fresh.workers, 5)
+            self.assertEqual(fresh.min_width, 1200)
+            self.assertEqual(fresh.convert, "jpg")
+
+            # Explicit CLI override should not be overwritten by saved defaults
+            cli_override = parser.parse_args(["--workers", "2"])
+            apply_settings_dict(cli_override, loaded_defaults, only_unset_vs=defaults_ns)
+            self.assertEqual(cli_override.workers, 2)
+            self.assertEqual(cli_override.min_width, 1200)
+
+            save_preset("wallpapers", args, cfg)
+            self.assertEqual(list_presets(cfg), ["wallpapers"])
+            preset_data = load_preset("wallpapers", cfg)
+            self.assertEqual(preset_data["min_width"], 1200)
+
+            self.assertTrue(delete_preset("wallpapers", cfg))
+            self.assertEqual(list_presets(cfg), [])
+            clear_defaults(cfg)
+            self.assertEqual(load_defaults(cfg), {})
 
 
 class _MockGalleryHandler(BaseHTTPRequestHandler):
