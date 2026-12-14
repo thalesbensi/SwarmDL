@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import unquote, urljoin, urlparse
 
-from playwright.async_api import Response, async_playwright
+from playwright.async_api import Browser, Response, async_playwright
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from .utils import (
@@ -123,21 +123,15 @@ def _resolve_candidate(raw_val: str, final_url: str, *, allow_data: bool) -> str
     return urljoin(final_url, val).split("#", 1)[0]
 
 
-async def extract_media_from_url(
+async def _extract_with_browser(
+    browser: Browser,
     url: str,
     *,
-    scroll_passes: int = 5,
-    scroll_delay_ms: int = 800,
-    timeout_ms: int = 30_000,
-    headed: bool = False,
-    status_callback: Callable[[str], None] | None = None,
+    scroll_passes: int,
+    scroll_delay_ms: int,
+    timeout_ms: int,
+    notify: Callable[[str], None],
 ) -> ExtractionResult:
-    """Render a page in Chromium, scroll to trigger lazy loading, and collect image & video URLs."""
-
-    def notify(msg: str) -> None:
-        if status_callback:
-            status_callback(msg)
-
     network_video_items: list[tuple[str, str]] = []
 
     def on_response(response: Response) -> None:
@@ -155,58 +149,55 @@ async def extract_media_from_url(
         except Exception:
             pass
 
-    async with async_playwright() as p:
-        notify("Launching headless Chromium...")
-        browser = await p.chromium.launch(headless=not headed)
-        context = await browser.new_context(
-            viewport={"width": 1440, "height": 900},
-            ignore_https_errors=True,
-        )
-        page = await context.new_page()
-        page.on("response", on_response)
+    context = await browser.new_context(
+        viewport={"width": 1440, "height": 900},
+        ignore_https_errors=True,
+    )
+    page = await context.new_page()
+    page.on("response", on_response)
 
+    try:
+        notify(f"Loading {url}...")
+        await page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+        notify(f"Page loaded: {page.url}")
+
+        # Wait briefly for initial dynamic content / XHR requests
         try:
-            notify(f"Loading {url}...")
-            await page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
-            notify(f"Page loaded: {page.url}")
+            await page.wait_for_load_state("networkidle", timeout=min(timeout_ms, 8000))
+        except PlaywrightTimeoutError:
+            notify("Network still active; continuing after initial wait...")
 
-            # Wait briefly for initial dynamic content / XHR requests
+        # Auto-scroll to trigger IntersectionObserver & lazy-loaded galleries
+        if scroll_passes > 0:
+            last_height = await page.evaluate("() => document.body ? document.body.scrollHeight : 0")
+            for i in range(scroll_passes):
+                notify(f"Scrolling page ({i + 1}/{scroll_passes}, height: {last_height}px)...")
+                await page.evaluate("() => window.scrollBy(0, Math.floor(window.innerHeight * 0.9))")
+                await asyncio.sleep(scroll_delay_ms / 1000.0)
+                new_height = await page.evaluate("() => document.body ? document.body.scrollHeight : 0")
+                at_bottom = await page.evaluate(
+                    "() => (window.innerHeight + window.scrollY) >= (document.body ? document.body.scrollHeight : 0) - 5"
+                )
+                if at_bottom and new_height == last_height and i >= 1:
+                    notify("Reached bottom of page.")
+                    break
+                last_height = new_height
+
+            # Scroll back to top and wait briefly for any triggered network media
+            await page.evaluate("() => window.scrollTo(0, 0)")
             try:
-                await page.wait_for_load_state("networkidle", timeout=min(timeout_ms, 8000))
+                await page.wait_for_load_state("networkidle", timeout=3000)
             except PlaywrightTimeoutError:
-                notify("Network still active; continuing after initial wait...")
+                pass
 
-            # Auto-scroll to trigger IntersectionObserver & lazy-loaded galleries
-            if scroll_passes > 0:
-                last_height = await page.evaluate("() => document.body ? document.body.scrollHeight : 0")
-                for i in range(scroll_passes):
-                    notify(f"Scrolling page ({i + 1}/{scroll_passes}, height: {last_height}px)...")
-                    await page.evaluate("() => window.scrollBy(0, Math.floor(window.innerHeight * 0.9))")
-                    await asyncio.sleep(scroll_delay_ms / 1000.0)
-                    new_height = await page.evaluate("() => document.body ? document.body.scrollHeight : 0")
-                    at_bottom = await page.evaluate(
-                        "() => (window.innerHeight + window.scrollY) >= (document.body ? document.body.scrollHeight : 0) - 5"
-                    )
-                    if at_bottom and new_height == last_height and i >= 1:
-                        notify("Reached bottom of page.")
-                        break
-                    last_height = new_height
-
-                # Scroll back to top and wait briefly for any triggered network media
-                await page.evaluate("() => window.scrollTo(0, 0)")
-                try:
-                    await page.wait_for_load_state("networkidle", timeout=3000)
-                except PlaywrightTimeoutError:
-                    pass
-
-            notify("Scanning DOM for image and video sources...")
-            raw_items: list[Any] = await page.evaluate(EXTRACT_MEDIA_JS)
-            final_url = page.url
-            user_agent = await page.evaluate("() => navigator.userAgent")
-            raw_cookies = await context.cookies()
-            cookies = {c["name"]: c["value"] for c in raw_cookies}
-        finally:
-            await browser.close()
+        notify("Scanning DOM for image and video sources...")
+        raw_items: list[Any] = await page.evaluate(EXTRACT_MEDIA_JS)
+        final_url = page.url
+        user_agent = await page.evaluate("() => navigator.userAgent")
+        raw_cookies = await context.cookies()
+        cookies = {c["name"]: c["value"] for c in raw_cookies}
+    finally:
+        await context.close()
 
     # Resolve, normalize, and deduplicate while preserving order
     seen_images: set[str] = set()
@@ -269,6 +260,52 @@ async def extract_media_from_url(
         user_agent=user_agent,
         source_counts=source_counts,
     )
+
+
+async def extract_media_from_url(
+    url: str,
+    *,
+    scroll_passes: int = 5,
+    scroll_delay_ms: int = 800,
+    timeout_ms: int = 30_000,
+    headed: bool = False,
+    browser: Browser | None = None,
+    status_callback: Callable[[str], None] | None = None,
+) -> ExtractionResult:
+    """Render a page in Chromium, scroll to trigger lazy loading, and collect image & video URLs.
+
+    If ``browser`` is provided, reuses it with a fresh isolated BrowserContext (ideal for
+    parallel workers in bulk mode). Otherwise launches and closes its own browser instance.
+    """
+
+    def notify(msg: str) -> None:
+        if status_callback:
+            status_callback(msg)
+
+    if browser is not None:
+        return await _extract_with_browser(
+            browser,
+            url,
+            scroll_passes=scroll_passes,
+            scroll_delay_ms=scroll_delay_ms,
+            timeout_ms=timeout_ms,
+            notify=notify,
+        )
+
+    async with async_playwright() as p:
+        notify("Launching headless Chromium...")
+        owned_browser = await p.chromium.launch(headless=not headed)
+        try:
+            return await _extract_with_browser(
+                owned_browser,
+                url,
+                scroll_passes=scroll_passes,
+                scroll_delay_ms=scroll_delay_ms,
+                timeout_ms=timeout_ms,
+                notify=notify,
+            )
+        finally:
+            await owned_browser.close()
 
 
 # Backwards-compatible alias

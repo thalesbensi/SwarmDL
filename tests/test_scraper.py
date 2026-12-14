@@ -10,8 +10,13 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from image_scraper.cli import build_parser, scrape_single_url
+from image_scraper.cli import build_parser, scrape_bulk_urls, scrape_single_url
 from image_scraper.downloader import has_ytdlp_extractor
+from image_scraper.queue_runner import (
+    load_urls_from_file,
+    parse_urls_from_text,
+    prepare_url_queue,
+)
 from image_scraper.utils import (
     decode_data_uri,
     detect_image_extension,
@@ -87,6 +92,20 @@ class UtilsTests(unittest.TestCase):
         self.assertFalse(is_stream_url("https://cdn.example.com/clip.mp4", "video/mp4"))
         self.assertTrue(has_ytdlp_extractor("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
         self.assertFalse(has_ytdlp_extractor("https://example.com/regular-page"))
+
+    def test_parse_and_prepare_bulk_urls(self) -> None:
+        raw_text = """
+        # Comment line to ignore
+        example.com/one, https://example.com/two
+        https://example.com/one
+        ftp://bad.example.com/file
+        """
+        tokens = parse_urls_from_text(raw_text)
+        self.assertEqual(len(tokens), 4)
+        valid, invalid = prepare_url_queue(tokens)
+        self.assertEqual(valid, ["https://example.com/one", "https://example.com/two"])
+        self.assertEqual(len(invalid), 1)
+        self.assertEqual(invalid[0][0], "ftp://bad.example.com/file")
 
 
 class _MockGalleryHandler(BaseHTTPRequestHandler):
@@ -182,6 +201,43 @@ class EndToEndScraperTests(unittest.TestCase):
                 # gallery-b has 1 image: photo.png
                 self.assertEqual(len(files_b), 1)
                 self.assertEqual(files_b[0].suffix, ".png")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_bulk_queue_with_parallel_workers(self) -> None:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _MockGalleryHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                gallerie_dir = tmp_path / "gallerie"
+                urls_file = tmp_path / "urls.txt"
+
+                url_a = f"http://127.0.0.1:{port}/gallery-a"
+                url_b = f"http://127.0.0.1:{port}/gallery-b"
+                urls_file.write_text(
+                    f"# Batch list\n{url_a}\n{url_b}\n{url_a}\n",
+                    encoding="utf-8",
+                )
+
+                loaded = load_urls_from_file(urls_file)
+                parser = build_parser()
+                args = parser.parse_args(
+                    ["--output", str(gallerie_dir), "--workers", "2", "--scrolls", "1"]
+                )
+
+                rc = asyncio.run(scrape_bulk_urls(loaded, args))
+                self.assertEqual(rc, 0)
+
+                folder_a = gallerie_dir / url_to_folder_name(url_a)
+                folder_b = gallerie_dir / url_to_folder_name(url_b)
+
+                self.assertEqual(len(list(folder_a.iterdir())), 5)
+                self.assertEqual(len(list(folder_b.iterdir())), 1)
         finally:
             server.shutdown()
             server.server_close()

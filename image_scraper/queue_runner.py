@@ -1,0 +1,232 @@
+"""Bulk URL queue runner with concurrent Playwright workers."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from playwright.async_api import async_playwright
+
+from .downloader import (
+    DownloadEvent,
+    DownloadSummary,
+    download_media,
+    has_ytdlp_extractor,
+)
+from .extractor import extract_media_from_url
+from .utils import normalize_url, url_to_folder_name
+
+
+@dataclass
+class JobResult:
+    index: int
+    url: str
+    status: str  # "ok" | "no_media" | "failed"
+    output_dir: Path | None = None
+    summary: DownloadSummary | None = None
+    error: str | None = None
+
+
+def parse_urls_from_text(text: str) -> list[str]:
+    """Extract raw URL tokens from multi-line, space-, or comma-separated text.
+
+    Lines starting with '#' are treated as comments and ignored.
+    """
+    urls: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        for token in re.split(r"[\s,]+", stripped):
+            token = token.strip()
+            if token and not token.startswith("#"):
+                urls.append(token)
+    return urls
+
+
+def load_urls_from_file(path: Path) -> list[str]:
+    """Load URLs from a text file (one or more per line, '#' comments ignored)."""
+    content = path.read_text(encoding="utf-8")
+    return parse_urls_from_text(content)
+
+
+def prepare_url_queue(raw_urls: list[str]) -> tuple[list[str], list[tuple[str, str]]]:
+    """Normalize and deduplicate raw URLs, returning (valid_urls, invalid_entries)."""
+    valid: list[str] = []
+    seen: set[str] = set()
+    invalid: list[tuple[str, str]] = []
+
+    for raw in raw_urls:
+        try:
+            normalized = normalize_url(raw)
+        except ValueError as exc:
+            invalid.append((raw, str(exc)))
+            continue
+        if normalized not in seen:
+            seen.add(normalized)
+            valid.append(normalized)
+
+    return valid, invalid
+
+
+def format_source_breakdown(
+    source_counts: dict[str, int],
+    *,
+    media_mode: str,
+    ytdlp_count: int = 0,
+) -> str:
+    """Format a human-readable media source breakdown string."""
+    label_map = {
+        "img": "<img>",
+        "picture": "<picture>",
+        "css": "CSS background",
+        "meta": "meta tag",
+        "video": "<video>",
+        "stream": "stream",
+    }
+    allowed_sources: set[str] = set()
+    if media_mode in {"all", "images"}:
+        allowed_sources.update({"img", "picture", "css", "meta"})
+    if media_mode in {"all", "videos"}:
+        allowed_sources.update({"video", "stream"})
+
+    parts = [
+        f"{count} {label_map.get(src, src)}"
+        for src, count in source_counts.items()
+        if count > 0 and src in allowed_sources
+    ]
+    if ytdlp_count > 0:
+        parts.append(f"{ytdlp_count} yt-dlp platform video")
+    return ", ".join(parts)
+
+
+async def run_bulk_queue(
+    urls: list[str],
+    output_dir: Path,
+    *,
+    workers: int = 3,
+    media_mode: str = "all",
+    scroll_passes: int = 5,
+    concurrency: int = 8,
+    min_bytes: int = 0,
+    timeout_ms: int = 30_000,
+    headed: bool = False,
+    on_worker_start: Callable[[int, int, str], None] | None = None,
+    on_worker_status: Callable[[int, str, str], None] | None = None,
+    on_job_found: Callable[[int, str, int, str], None] | None = None,
+    on_job_progress: Callable[[int, str, DownloadEvent], None] | None = None,
+    on_job_done: Callable[[int, JobResult], None] | None = None,
+) -> list[JobResult]:
+    """Process a queue of URLs concurrently using a shared Playwright browser and N workers."""
+    if not urls:
+        return []
+
+    worker_count = max(1, min(workers, len(urls)))
+    queue: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
+    for idx, url in enumerate(urls, start=1):
+        queue.put_nowait((idx, url))
+
+    results: dict[int, JobResult] = {}
+
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(headless=not headed)
+        try:
+
+            async def worker_loop(worker_id: int) -> None:
+                while True:
+                    try:
+                        job_index, url = queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        return
+
+                    dest_dir = output_dir / url_to_folder_name(url)
+                    if on_worker_start:
+                        on_worker_start(worker_id, job_index, url)
+
+                    try:
+                        extraction = await extract_media_from_url(
+                            url,
+                            scroll_passes=max(0, scroll_passes),
+                            timeout_ms=timeout_ms,
+                            headed=headed,
+                            browser=browser,
+                            status_callback=(
+                                (lambda msg, _wid=worker_id, _u=url: on_worker_status(_wid, _u, msg))
+                                if on_worker_status
+                                else None
+                            ),
+                        )
+
+                        image_urls = extraction.image_urls if media_mode in {"all", "images"} else []
+                        video_urls = extraction.video_urls if media_mode in {"all", "videos"} else []
+                        ytdlp_urls: list[str] = []
+                        if media_mode in {"all", "videos"} and not video_urls and has_ytdlp_extractor(extraction.page_url):
+                            ytdlp_urls.append(extraction.page_url)
+
+                        total_media = len(image_urls) + len(video_urls) + len(ytdlp_urls)
+                        if total_media == 0:
+                            job_result = JobResult(
+                                index=job_index,
+                                url=extraction.page_url,
+                                status="no_media",
+                                output_dir=dest_dir,
+                            )
+                        else:
+                            breakdown = format_source_breakdown(
+                                extraction.source_counts,
+                                media_mode=media_mode,
+                                ytdlp_count=len(ytdlp_urls),
+                            )
+                            if on_job_found:
+                                on_job_found(worker_id, extraction.page_url, total_media, breakdown)
+
+                            summary = await download_media(
+                                image_urls,
+                                dest_dir,
+                                video_urls=video_urls,
+                                ytdlp_urls=ytdlp_urls,
+                                referer=extraction.page_url,
+                                user_agent=extraction.user_agent,
+                                cookies=extraction.cookies,
+                                concurrency=concurrency,
+                                min_bytes=min_bytes,
+                                progress_callback=(
+                                    (lambda ev, _wid=worker_id, _u=extraction.page_url: on_job_progress(_wid, _u, ev))
+                                    if on_job_progress
+                                    else None
+                                ),
+                            )
+                            job_result = JobResult(
+                                index=job_index,
+                                url=extraction.page_url,
+                                status="ok",
+                                output_dir=dest_dir,
+                                summary=summary,
+                            )
+                    except Exception as exc:
+                        job_result = JobResult(
+                            index=job_index,
+                            url=url,
+                            status="failed",
+                            output_dir=dest_dir,
+                            error=str(exc),
+                        )
+                    finally:
+                        queue.task_done()
+
+                    results[job_index] = job_result
+                    if on_job_done:
+                        on_job_done(worker_id, job_result)
+
+            worker_tasks = [
+                asyncio.create_task(worker_loop(wid))
+                for wid in range(1, worker_count + 1)
+            ]
+            await asyncio.gather(*worker_tasks)
+        finally:
+            await browser.close()
+
+    return [results[i] for i in sorted(results)]

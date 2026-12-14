@@ -4,7 +4,8 @@ A terminal-based Python **image and video scraper** powered by **Playwright**, *
 
 ## Features
 
-- **Interactive terminal mode**: prompts for URLs in a loop so you can scrape multiple pages in one session (or pass a URL directly via CLI).
+- **Interactive terminal mode**: prompts for URLs in a loop, supports pasting multiple URLs at once, multi-line `bulk` paste mode, or loading from a text file (`file urls.txt`).
+- **Bulk queue & parallel Playwright workers**: scrape many URLs at once using a shared Chromium browser with multiple concurrent workers (`-w` / `--workers`, default `3`), live per-worker progress bars, and a combined bulk summary table.
 - **Per-URL organization**: automatically creates a clean, unique folder per URL inside `gallerie/` (e.g., `gallerie/example.com_photos_a1b2c3/`).
 - **JavaScript & lazy-loading support**: renders pages with Playwright Chromium and auto-scrolls to trigger `IntersectionObserver` and infinite-scroll galleries.
 - **Images, videos & streams**:
@@ -45,8 +46,27 @@ Double-click `scraper.bat` to open interactive mode, or run it from PowerShell /
 ```powershell
 .\scraper.bat
 .\scraper.bat https://example.com
+.\scraper.bat https://site1.com https://site2.com https://site3.com --workers 3
+.\scraper.bat --file urls.txt --workers 4
 .\scraper.bat https://example.com --media videos --scrolls 10
 ```
+
+### Bulk scraping (queue + multiple workers)
+
+You can feed a batch of URLs in any of these ways:
+- **From a text file** (one or more URLs per line, `#` comments ignored):
+  ```powershell
+  .\scraper.bat -f urls.txt -w 4
+  ```
+- **Multiple CLI arguments**:
+  ```powershell
+  .\scraper.bat https://site1.com https://site2.com https://site3.com -w 3
+  ```
+- **Inside interactive mode**:
+  - Paste multiple URLs separated by spaces or commas on one line
+  - Type `bulk` to paste a multi-line list of URLs (press Enter on an empty line to start)
+  - Type `file urls.txt` to load a file directly
+  - Type `workers 5` to change the concurrent worker count on the fly
 
 ### Python CLI (`scraper.py`)
 
@@ -79,11 +99,13 @@ Double-click `scraper.bat` to open interactive mode, or run it from PowerShell /
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `url` | *(interactive)* | URL to scrape. Omit to enter interactive prompt mode |
+| `urls` | *(interactive)* | One or more URLs to scrape. Omit (with no `--file`) to enter interactive mode |
+| `-f, --file` | *(none)* | Text file containing URLs to scrape in bulk (one or more per line, `#` comments ignored) |
+| `-w, --workers` | `3` | Number of concurrent Playwright workers for bulk URL scraping |
 | `-o, --output` | `gallerie` | Base output folder |
 | `--media` | `all` | Media types to download: `all`, `images`, or `videos` |
 | `--scrolls` | `5` | Number of auto-scroll passes to trigger lazy-loaded media |
-| `--concurrency` | `8` | Maximum simultaneous downloads |
+| `--concurrency` | `8` | Maximum simultaneous downloads per worker |
 | `--min-bytes` | `0` | Skip files smaller than this size in bytes |
 | `--timeout` | `30` | Page load timeout in seconds |
 | `--headed` | `false` | Show the Chromium browser window while scraping |
@@ -111,7 +133,8 @@ media-web-scrapper/
 ├── scraper.bat             # Windows launcher (UTF-8 + venv)
 ├── requirements.txt        # Python dependencies
 ├── image_scraper/
-│   ├── cli.py              # Interactive prompt, live logs, progress bar & summary
+│   ├── cli.py              # Interactive prompt, bulk CLI, live logs & summaries
+│   ├── queue_runner.py     # Bulk URL queue & concurrent Playwright workers
 │   ├── extractor.py        # Playwright DOM & network media extraction
 │   ├── downloader.py       # Async image/video downloader & yt-dlp integration
 │   └── utils.py            # URL normalization, folder naming & format detection
