@@ -71,7 +71,7 @@ You can feed a batch of URLs in any of these ways:
   - Type `config` to view all current session settings
   - Type `set <option> <value>` to change any setting on the fly (e.g., `set workers 5`, `set pages 3`, `set min-width 800`, `set formats jpg,png`, `set convert jpg`, `set cookies cookies.txt`, `set media videos`, `set index off`)
   - Type `save` / `reset` to persist or clear default settings, or `preset save|load|list|delete <name>` to manage named presets
-  - Type `index` to rebuild `gallerie/index.html` on demand, `open` to launch it in your browser, or `open-last` to open the last downloaded folder in File Explorer
+  - Type `index` to rebuild `gallerie/index.html` on demand, `open` to launch it in your browser, `open-last` to open the last downloaded folder, or `zip [folder]` to pack a folder into a `.zip` archive
 
 ### Python CLI (`scraper.py`)
 
@@ -129,6 +129,7 @@ You can feed a batch of URLs in any of these ways:
 | `--retry-failed` | `false` | Retry failed URLs saved in `<output>/failed_urls.txt` |
 | `--dry-run` | `false` | Scan and preview discovered images/videos without downloading files |
 | `--delay` | `0` | Polite delay in seconds between requests/pages to avoid rate limits |
+| `--zip` | `false` | Pack each scraped folder into a `.zip` archive inside `<output>/` |
 
 ## Output Structure
 

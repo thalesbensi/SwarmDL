@@ -48,6 +48,7 @@ from image_scraper.utils import (
     parse_playwright_proxy,
     pick_best_srcset_url,
     url_to_folder_name,
+    zip_folder,
 )
 
 # Minimal valid 1x1 PNG bytes
@@ -295,6 +296,25 @@ class UtilsTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             apply_interactive_setting(args, "delay", "-1")
+
+    def test_zip_folder_preserves_dots_in_name(self) -> None:
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "example.com"
+            folder.mkdir()
+            (folder / "hero.png").write_bytes(PNG_1X1)
+
+            zip_path = zip_folder(folder)
+            self.assertEqual(zip_path.name, "example.com.zip")
+            self.assertTrue(zip_path.is_file())
+            with zipfile.ZipFile(zip_path) as zf:
+                self.assertEqual(zf.namelist(), ["hero.png"])
+
+        parser = build_parser()
+        args = parser.parse_args([])
+        apply_interactive_setting(args, "zip", "on")
+        self.assertTrue(args.zip_output)
 
 
 class _MockGalleryHandler(BaseHTTPRequestHandler):
@@ -708,6 +728,34 @@ class EndToEndScraperTests(unittest.TestCase):
                 rc = asyncio.run(scrape_single_url(url, args))
                 self.assertEqual(rc, 0)
                 self.assertFalse(gallerie_dir.exists())
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_zip_archive_export_on_scrape(self) -> None:
+        import zipfile
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _MockGalleryHandler)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                gallerie_dir = Path(tmp) / "gallerie"
+                parser = build_parser()
+                args = parser.parse_args(
+                    ["--output", str(gallerie_dir), "--scrolls", "0", "--zip"]
+                )
+                url = f"http://127.0.0.1:{port}/gallery-b"
+
+                rc = asyncio.run(scrape_single_url(url, args))
+                self.assertEqual(rc, 0)
+
+                folder_name = url_to_folder_name(url)
+                zip_path = gallerie_dir / f"{folder_name}.zip"
+                self.assertTrue(zip_path.is_file())
+                with zipfile.ZipFile(zip_path) as zf:
+                    self.assertEqual(zf.namelist(), ["photo.png"])
         finally:
             server.shutdown()
             server.server_close()

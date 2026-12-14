@@ -60,6 +60,7 @@ from .utils import (
     parse_allowed_formats,
     parse_playwright_proxy,
     url_to_folder_name,
+    zip_folder,
 )
 
 console = Console()
@@ -267,6 +268,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=0.0,
         help="Polite delay in seconds between requests/pages to avoid rate limits (default: 0).",
+    )
+    parser.add_argument(
+        "--zip",
+        dest="zip_output",
+        action="store_true",
+        help="Pack each scraped folder into a .zip archive inside <output>/.",
     )
     return parser
 
@@ -562,6 +569,15 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
     global _LAST_SAVED_FOLDER
     if summary.saved > 0:
         _LAST_SAVED_FOLDER = dest_dir
+        if getattr(args, "zip_output", False):
+            zip_path = zip_folder(dest_dir)
+            if not args.quiet:
+                _log(
+                    console,
+                    "ZIP",
+                    "cyan",
+                    f"Created archive: [bold]{escape(zip_path.name)}[/bold] [dim]({_format_bytes(zip_path.stat().st_size)})[/dim]",
+                )
 
     if summary.saved > 0 and not getattr(args, "no_index", False):
         update_manifest(
@@ -777,6 +793,15 @@ async def scrape_bulk_urls(raw_urls: list[str], args: argparse.Namespace) -> int
     for res in results:
         if res.status == "ok" and res.summary and res.summary.saved > 0 and res.output_dir:
             _LAST_SAVED_FOLDER = res.output_dir
+            if getattr(args, "zip_output", False):
+                zip_path = zip_folder(res.output_dir)
+                if not args.quiet:
+                    _log(
+                        console,
+                        "ZIP",
+                        "cyan",
+                        f"Created archive: [bold]{escape(zip_path.name)}[/bold] [dim]({_format_bytes(zip_path.stat().st_size)})[/dim]",
+                    )
 
     if not getattr(args, "no_index", False):
         saved_any = False
@@ -983,10 +1008,14 @@ def apply_interactive_setting(args: argparse.Namespace, key: str, raw_value: str
         args.delay = d
         return f"delay = {args.delay}s"
 
+    if opt in {"zip", "zip-output"}:
+        args.zip_output = _parse_bool(val_unquoted)
+        return f"zip = {'on' if args.zip_output else 'off'}"
+
     raise ValueError(
         f"Unknown setting {key!r}. Available: media, workers, pages, scrolls, concurrency, "
         "timeout, min-bytes, min-width, min-height, formats, convert, cookies, "
-        "user-data-dir, output, headed, quiet, index, sequential, proxy, dry-run, delay."
+        "user-data-dir, output, headed, quiet, index, sequential, proxy, dry-run, delay, zip."
     )
 
 
@@ -1016,6 +1045,7 @@ def _print_config(args: argparse.Namespace) -> None:
     table.add_row("proxy", str(getattr(args, "proxy", None) or "none"), "set proxy http://127.0.0.1:8080")
     table.add_row("dry-run", "on" if getattr(args, "dry_run", False) else "off", "set dry-run on | off")
     table.add_row("delay", f"{getattr(args, 'delay', 0.0)}s", "set delay 1.5")
+    table.add_row("zip", "on" if getattr(args, "zip_output", False) else "off", "set zip on | off")
 
     console.print(table)
 
@@ -1035,7 +1065,7 @@ async def _run_interactive(args: argparse.Namespace) -> int:
             "  • Type [bold]config[/bold] to view all current settings\n"
             "  • Type [bold]set <option> <value>[/bold] to change any setting live (e.g. [dim]set pages 3[/dim], [dim]set convert jpg[/dim])\n"
             "  • Type [bold]save[/bold] / [bold]reset[/bold] or [bold]preset save|load|list|delete <name>[/bold] to manage presets\n"
-            "  • Type [bold]index[/bold], [bold]open[/bold] (gallery in browser), or [bold]open-last[/bold] (last folder)\n"
+            "  • Type [bold]index[/bold], [bold]open[/bold] (gallery in browser), [bold]open-last[/bold], or [bold]zip [folder][/bold]\n"
             "  • Type [bold]q[/bold] or press [bold]Ctrl+C[/bold] to exit",
             border_style="cyan",
         )
@@ -1171,6 +1201,25 @@ async def _run_interactive(args: argparse.Namespace) -> int:
                 continue
             console.print(f"[cyan]Retrying {len(retry_urls)} failed URL(s)...[/cyan]")
             await scrape_bulk_urls(retry_urls, args)
+            continue
+
+        if lower == "zip" or lower.startswith("zip "):
+            target_arg = raw_input[3:].strip().strip('"').strip("'")
+            if target_arg:
+                candidate = args.output / target_arg
+                target_folder = candidate if candidate.is_dir() else Path(target_arg)
+            else:
+                target_folder = _LAST_SAVED_FOLDER if (_LAST_SAVED_FOLDER and _LAST_SAVED_FOLDER.is_dir()) else None  # type: ignore[assignment]
+            if not target_folder or not target_folder.is_dir():
+                console.print(
+                    "[yellow]No folder to zip.[/yellow] Scrape a URL first or run [bold]zip <folder_name>[/bold]."
+                )
+                continue
+            zip_path = zip_folder(target_folder)
+            console.print(
+                f"[green]Created archive:[/green] [bold]{escape(str(zip_path.resolve()))}[/bold] "
+                f"[dim]({_format_bytes(zip_path.stat().st_size)})[/dim]"
+            )
             continue
 
         if lower == "index":

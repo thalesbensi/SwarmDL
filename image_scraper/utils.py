@@ -8,6 +8,7 @@ import io
 import os
 import re
 import shutil
+import zipfile
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlparse
 
@@ -522,3 +523,15 @@ def parse_playwright_proxy(proxy_url: str) -> dict[str, str]:
     if parsed.password:
         result["password"] = unquote(parsed.password)
     return result
+
+
+def zip_folder(folder: Path) -> Path:
+    """Pack all files inside folder into '<folder.name>.zip' alongside folder."""
+    if not folder.is_dir():
+        raise FileNotFoundError(f"Folder not found: {folder}")
+    zip_path = folder.parent / f"{folder.name}.zip"
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for item in sorted(folder.rglob("*")):
+            if item.is_file():
+                zf.write(item, arcname=item.relative_to(folder))
+    return zip_path
