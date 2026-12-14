@@ -584,6 +584,12 @@ DASHBOARD_HTML = r"""<!doctype html>
       gap: 18px;
       align-items: start;
     }
+    .gallery-explorer.sidebar-collapsed {
+      grid-template-columns: 1fr;
+    }
+    .gallery-explorer.sidebar-collapsed .dir-sidebar {
+      display: none;
+    }
     @media (max-width: 820px) {
       .gallery-explorer {
         grid-template-columns: 1fr;
@@ -598,6 +604,12 @@ DASHBOARD_HTML = r"""<!doctype html>
       top: 74px;
       max-height: calc(100vh - 96px);
       overflow-y: auto;
+    }
+    .dir-search {
+      width: 100%;
+      margin-bottom: 8px;
+      padding: 6px 8px;
+      font-size: 0.8rem;
     }
     .dir-sidebar-title {
       font-size: 0.78rem;
@@ -774,7 +786,16 @@ DASHBOARD_HTML = r"""<!doctype html>
       gap: 16px;
       max-width: 96vw;
     }
-    #lightbox img { max-width: 84vw; max-height: 82vh; border-radius: 8px; }
+    #lightbox img {
+      max-width: 84vw;
+      max-height: 82vh;
+      border-radius: 8px;
+      transition: transform 0.15s ease;
+      cursor: zoom-in;
+    }
+    #lightbox img.zoomed {
+      cursor: zoom-out;
+    }
     .lb-nav {
       background: rgba(27, 34, 48, 0.85);
       color: var(--text);
@@ -923,6 +944,7 @@ DASHBOARD_HTML = r"""<!doctype html>
             <option value="image">Images</option>
             <option value="video">Videos</option>
           </select>
+          <button class="btn secondary" id="btn-sidebar-toggle" onclick="toggleSidebar()" title="Toggle directory sidebar">Hide Sidebar</button>
           <button class="btn secondary" id="btn-select-mode" onclick="toggleSelectMode()">Select</button>
           <button class="btn secondary" onclick="loadGallery()">Refresh</button>
           <button class="btn secondary" onclick="runDedupe()">Dedupe</button>
@@ -933,13 +955,15 @@ DASHBOARD_HTML = r"""<!doctype html>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn secondary" style="padding:6px 12px;font-size:0.82rem;" onclick="selectAllVisible()">Select All Visible</button>
           <button class="btn secondary" style="padding:6px 12px;font-size:0.82rem;" onclick="clearSelection()">Clear</button>
+          <button class="btn secondary" style="padding:6px 12px;font-size:0.82rem;" onclick="moveSelectedFiles()">Move to Folder</button>
           <button class="btn" style="padding:6px 12px;font-size:0.82rem;" onclick="downloadSelectedZip()">Download Selected ZIP</button>
           <button class="btn danger" style="padding:6px 12px;font-size:0.82rem;" onclick="deleteSelectedFiles()">Delete Selected</button>
         </div>
       </div>
-      <div class="gallery-explorer">
+      <div class="gallery-explorer" id="gallery-explorer">
         <aside class="dir-sidebar" id="dir-sidebar">
           <div class="dir-sidebar-title">Directories</div>
+          <input id="dir-search" class="dir-search" type="search" placeholder="Filter directories..." oninput="renderDirectoryControls()" />
           <div id="dir-list"></div>
         </aside>
         <div id="gallery-list"></div>
@@ -949,6 +973,9 @@ DASHBOARD_HTML = r"""<!doctype html>
 
   <div id="lightbox" onclick="if (event.target.id === 'lightbox') closeLb()">
     <div class="lb-toolbar">
+      <button type="button" class="lb-btn" onclick="adjustZoom(-0.5)" title="Zoom Out (-)">&minus;</button>
+      <button type="button" class="lb-btn" id="lb-zoom-btn" onclick="setZoom(1)" title="Reset Zoom (0)">100%</button>
+      <button type="button" class="lb-btn" onclick="adjustZoom(0.5)" title="Zoom In (+)">+</button>
       <button type="button" class="lb-btn" id="lb-play-btn" onclick="toggleSlideshow()" title="Play/Pause (Space)">&#9654; Play</button>
       <a class="lb-btn" id="lb-dl-btn" href="#" download>Download</a>
       <button type="button" class="lb-btn danger" onclick="deleteCurrentLb()">Delete</button>
@@ -956,7 +983,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     </div>
     <div class="lb-stage">
       <button type="button" class="lb-nav" onclick="stepLb(-1)" title="Previous (Left Arrow)">&#8249;</button>
-      <img id="lb-img" src="" alt="" onload="updateLbCaption()" />
+      <img id="lb-img" src="" alt="" onload="updateLbCaption()" onclick="toggleClickZoom()" />
       <button type="button" class="lb-nav" onclick="stepLb(1)" title="Next (Right Arrow)">&#8250;</button>
     </div>
     <div id="lb-cap"></div>
@@ -971,6 +998,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     let presetsCache = {};
     let lightboxItems = [];
     let lightboxIdx = 0;
+    let lightboxZoom = 1;
     let slideshowTimer = null;
     let selectMode = false;
     let selectedKeys = new Set();
@@ -1238,9 +1266,20 @@ DASHBOARD_HTML = r"""<!doctype html>
       }
     }
 
+    function toggleSidebar() {
+      const el = document.getElementById("gallery-explorer");
+      const collapsed = el.classList.toggle("sidebar-collapsed");
+      document.getElementById("btn-sidebar-toggle").textContent = collapsed ? "Show Sidebar" : "Hide Sidebar";
+    }
+
     function renderDirectoryControls() {
       if (!galleryData) return;
       const sortedFolders = getSortedFolders();
+      const dirQ = (document.getElementById("dir-search").value || "").toLowerCase().trim();
+      const filteredDirs = dirQ
+        ? sortedFolders.filter(f => f.name.toLowerCase().includes(dirQ) || (f.source_url || "").toLowerCase().includes(dirQ))
+        : sortedFolders;
+
       const sel = document.getElementById("g-folder");
       sel.innerHTML = `<option value="__all__">All Folders (${galleryData.total_folders})</option>` +
         sortedFolders.map(f =>
@@ -1254,7 +1293,7 @@ DASHBOARD_HTML = r"""<!doctype html>
           <span class="dir-item-name">&#128193; All Folders</span>
           <span class="dir-item-meta">${galleryData.total_folders} dir · ${galleryData.total_images} img · ${galleryData.total_videos} vid</span>
         </button>`;
-      const folderBtns = sortedFolders.map(f => `
+      const folderBtns = filteredDirs.map(f => `
         <button type="button" class="dir-item ${selectedFolder === f.name ? 'active' : ''}" title="${escapeAttr(f.name)}" onclick="selectFolder('${escapeAttr(f.name)}')">
           <span class="dir-item-name">&#128194; ${escapeHtml(f.name)}</span>
           <span class="dir-item-meta">${f.images} img · ${f.videos} vid · ${fmtBytes(f.bytes)}</span>
@@ -1305,6 +1344,26 @@ DASHBOARD_HTML = r"""<!doctype html>
       const bar = document.getElementById("select-bar");
       bar.classList.toggle("hidden", !selectMode);
       document.getElementById("select-count").textContent = `${selectedKeys.size} selected`;
+    }
+
+    async function moveSelectedFiles() {
+      if (!selectedKeys.size) return;
+      const target = prompt(`Move ${selectedKeys.size} selected file(s) to folder (existing or new):`);
+      if (!target || !target.trim()) return;
+      const items = [...selectedKeys].map(parseItemKey);
+      const res = await fetch("/api/batch-move", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items, target_folder: target.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || "Could not move files.");
+        return;
+      }
+      selectedKeys.clear();
+      updateSelectBar();
+      loadGallery();
     }
 
     async function deleteSelectedFiles() {
@@ -1514,8 +1573,25 @@ DASHBOARD_HTML = r"""<!doctype html>
         `${lightboxIdx + 1} / ${lightboxItems.length} — ${item.caption}${dims}${sz}`;
     }
 
+    function setZoom(level) {
+      lightboxZoom = Math.max(1, Math.min(5, Math.round(level * 100) / 100));
+      const img = document.getElementById("lb-img");
+      img.style.transform = `scale(${lightboxZoom})`;
+      img.classList.toggle("zoomed", lightboxZoom > 1);
+      document.getElementById("lb-zoom-btn").textContent = `${Math.round(lightboxZoom * 100)}%`;
+    }
+
+    function adjustZoom(delta) {
+      setZoom(lightboxZoom + delta);
+    }
+
+    function toggleClickZoom() {
+      setZoom(lightboxZoom > 1 ? 1 : 2);
+    }
+
     function openLb(idx) {
       if (!lightboxItems.length) return;
+      setZoom(1);
       lightboxIdx = ((idx % lightboxItems.length) + lightboxItems.length) % lightboxItems.length;
       const item = lightboxItems[lightboxIdx];
       document.getElementById("lb-img").src = item.src;
@@ -1584,8 +1660,20 @@ DASHBOARD_HTML = r"""<!doctype html>
       else if (e.key === " ") {
         e.preventDefault();
         toggleSlideshow();
+      } else if (e.key === "+" || e.key === "=") {
+        adjustZoom(0.5);
+      } else if (e.key === "-") {
+        adjustZoom(-0.5);
+      } else if (e.key === "0") {
+        setZoom(1);
       }
     });
+
+    document.getElementById("lightbox").addEventListener("wheel", e => {
+      if (!document.getElementById("lightbox").classList.contains("open")) return;
+      e.preventDefault();
+      adjustZoom(e.deltaY < 0 ? 0.25 : -0.25);
+    }, { passive: false });
 
     // Drag-and-drop .txt file support on the URLs textarea
     const urlsArea = document.getElementById("urls");
@@ -1909,6 +1997,48 @@ def create_web_server(
                 self.send_header("Content-Length", str(len(zip_bytes)))
                 self.end_headers()
                 self.wfile.write(zip_bytes)
+                return
+
+            if path == "/api/batch-move":
+                items = body.get("items")
+                target_folder = str(body.get("target_folder", "")).strip()
+                if not isinstance(items, list) or not items or not target_folder:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "items and target_folder are required"})
+                    return
+                if (
+                    "/" in target_folder
+                    or "\\" in target_folder
+                    or target_folder in {".", ".."}
+                    or re.search(r'[<>:"/\\|?*\x00-\x1f]', target_folder)
+                ):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid target folder name"})
+                    return
+                dest_dir = (base_resolved / target_folder).resolve()
+                if not dest_dir.is_relative_to(base_resolved) or dest_dir == base_resolved:
+                    self._send_json(HTTPStatus.FORBIDDEN, {"error": "Invalid target folder path"})
+                    return
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                moved_count = 0
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    src_folder = str(item.get("folder", "")).strip()
+                    file_name = str(item.get("file", "")).strip()
+                    if not src_folder or not file_name or src_folder == target_folder:
+                        continue
+                    src_path = (base_resolved / src_folder / file_name).resolve()
+                    if not src_path.is_relative_to(base_resolved) or not src_path.is_file():
+                        continue
+                    dest_path = dest_dir / src_path.name
+                    counter = 2
+                    while dest_path.exists():
+                        dest_path = dest_dir / f"{src_path.stem}_{counter}{src_path.suffix}"
+                        counter += 1
+                    src_path.replace(dest_path)
+                    moved_count += 1
+                if moved_count and (output_dir / "index.html").is_file():
+                    build_gallery_index(output_dir)
+                self._send_json(HTTPStatus.OK, {"moved": moved_count, "target_folder": target_folder})
                 return
 
             if path == "/api/presets":

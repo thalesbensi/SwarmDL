@@ -953,6 +953,10 @@ class EndToEndScraperTests(unittest.TestCase):
                         self.assertIn("lb-play-btn", r_home.text)
                         self.assertIn("loadMoreFolder", r_home.text)
                         self.assertIn("renameFolder", r_home.text)
+                        self.assertIn("dir-search", r_home.text)
+                        self.assertIn("btn-sidebar-toggle", r_home.text)
+                        self.assertIn("lb-zoom-btn", r_home.text)
+                        self.assertIn("moveSelectedFiles", r_home.text)
 
                         # 2. Trigger scrape via API
                         target_url = f"http://127.0.0.1:{gallery_port}/gallery-b"
@@ -1016,21 +1020,33 @@ class EndToEndScraperTests(unittest.TestCase):
                         self.assertTrue((gallerie_dir / "renamed_album.zip").is_file())
                         folder_name = "renamed_album"
 
-                        # 9. Batch ZIP & Batch Delete via API
+                        # 9. Batch Move, Batch ZIP & Batch Delete via API
+                        r_bmove = client.post(
+                            f"{base_url}/api/batch-move",
+                            json={
+                                "items": [{"folder": folder_name, "file": "photo.png"}],
+                                "target_folder": "curated_picks",
+                            },
+                        )
+                        self.assertEqual(r_bmove.status_code, 200)
+                        self.assertEqual(r_bmove.json()["moved"], 1)
+                        self.assertTrue((gallerie_dir / "curated_picks" / "photo.png").is_file())
+                        self.assertFalse((gallerie_dir / folder_name / "photo.png").exists())
+
                         r_bzip = client.post(
                             f"{base_url}/api/batch-zip",
-                            json={"items": [{"folder": folder_name, "file": "photo.png"}]},
+                            json={"items": [{"folder": "curated_picks", "file": "photo.png"}]},
                         )
                         self.assertEqual(r_bzip.status_code, 200)
                         self.assertEqual(r_bzip.headers.get("content-type"), "application/zip")
 
                         r_bdel = client.post(
                             f"{base_url}/api/batch-delete",
-                            json={"items": [{"folder": folder_name, "file": "photo.png"}]},
+                            json={"items": [{"folder": "curated_picks", "file": "photo.png"}]},
                         )
                         self.assertEqual(r_bdel.status_code, 200)
                         self.assertEqual(r_bdel.json()["deleted"], 1)
-                        self.assertFalse((gallerie_dir / folder_name / "photo.png").exists())
+                        self.assertFalse((gallerie_dir / "curated_picks" / "photo.png").exists())
 
                         # 10. Delete folder via API (and reject path traversal)
                         r_del_bad = client.post(f"{base_url}/api/delete", json={"folder": "../outside"})
