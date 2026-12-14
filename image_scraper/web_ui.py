@@ -369,6 +369,39 @@ DASHBOARD_HTML = r"""<!doctype html>
       margin-bottom: 20px;
     }
     .panel h2 { margin: 0 0 12px; font-size: 1.05rem; }
+    .panel-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .panel-head h2 { margin: 0; }
+    .file-attach-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .scroll-input-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .scroll-input-row input[type="number"] {
+      flex: 1;
+      min-width: 0;
+    }
+    .scroll-auto-label {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--text);
+      font-size: 0.82rem;
+      white-space: nowrap;
+      cursor: pointer;
+    }
     textarea {
       width: 100%;
       min-height: 105px;
@@ -556,7 +589,15 @@ DASHBOARD_HTML = r"""<!doctype html>
   <div class="container">
     <div id="view-scrape">
       <div class="panel">
-        <h2>URLs to Scrape (one or more per line)</h2>
+        <div class="panel-head">
+          <h2>URLs to Scrape (one or more per line)</h2>
+          <div class="file-attach-row">
+            <input type="file" id="urls-file" accept=".txt,.csv,text/plain" class="hidden" onchange="handleUrlsFile(event)" />
+            <button type="button" class="btn secondary" style="padding:6px 12px;font-size:0.82rem;" onclick="document.getElementById('urls-file').click()">Attach URLs File (.txt)</button>
+            <button type="button" class="btn secondary" style="padding:6px 10px;font-size:0.82rem;" onclick="clearUrls()">Clear</button>
+            <span id="file-badge" style="color: var(--muted); font-size: 0.8rem;"></span>
+          </div>
+        </div>
         <textarea id="urls" placeholder="https://example.com/gallery&#10;https://another-site.com/photos"></textarea>
         <div class="opts-grid">
           <label class="field">Media
@@ -572,9 +613,15 @@ DASHBOARD_HTML = r"""<!doctype html>
           <label class="field">Pages (Pagination)
             <input id="opt-pages" type="number" min="1" max="100" value="1" />
           </label>
-          <label class="field">Scrolls (number or auto)
-            <input id="opt-scrolls" type="text" value="5" />
-          </label>
+          <div class="field" style="display:flex;flex-direction:column;gap:4px;font-size:0.8rem;color:var(--muted);">
+            <span>Scrolls</span>
+            <div class="scroll-input-row">
+              <input id="opt-scrolls" type="number" min="0" value="5" />
+              <label class="scroll-auto-label">
+                <input type="checkbox" id="opt-scrolls-auto" onchange="toggleAutoScroll()" /> Auto
+              </label>
+            </div>
+          </div>
           <label class="field">Convert Images
             <select id="opt-convert">
               <option value="">None (Keep Original)</option>
@@ -654,6 +701,29 @@ DASHBOARD_HTML = r"""<!doctype html>
       return (b / 1048576).toFixed(2) + " MB";
     }
 
+    function toggleAutoScroll() {
+      const isAuto = document.getElementById("opt-scrolls-auto").checked;
+      const input = document.getElementById("opt-scrolls");
+      input.disabled = isAuto;
+    }
+
+    async function handleUrlsFile(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      const text = await file.text();
+      const ta = document.getElementById("urls");
+      const existing = ta.value.trim();
+      ta.value = existing ? `${existing}\n${text.trim()}` : text.trim();
+      const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith("#"));
+      document.getElementById("file-badge").textContent = `Loaded ${lines.length} line(s) from ${file.name}`;
+      event.target.value = "";
+    }
+
+    function clearUrls() {
+      document.getElementById("urls").value = "";
+      document.getElementById("file-badge").textContent = "";
+    }
+
     function switchTab(name) {
       document.getElementById("view-scrape").classList.toggle("hidden", name !== "scrape");
       document.getElementById("view-gallery").classList.toggle("hidden", name !== "gallery");
@@ -672,12 +742,13 @@ DASHBOARD_HTML = r"""<!doctype html>
       document.getElementById("prog-bar").style.width = "0%";
       document.getElementById("job-status").textContent = "Starting...";
 
+      const scrollsAuto = document.getElementById("opt-scrolls-auto").checked;
       const payload = {
         urls,
         media: document.getElementById("opt-media").value,
         workers: Number(document.getElementById("opt-workers").value || 3),
         pages: Number(document.getElementById("opt-pages").value || 1),
-        scrolls: document.getElementById("opt-scrolls").value || "5",
+        scrolls: scrollsAuto ? "auto" : String(document.getElementById("opt-scrolls").value || "0"),
         convert: document.getElementById("opt-convert").value,
         min_width: Number(document.getElementById("opt-min-width").value || 0),
         min_height: Number(document.getElementById("opt-min-height").value || 0),

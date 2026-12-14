@@ -913,6 +913,8 @@ class EndToEndScraperTests(unittest.TestCase):
                         r_home = client.get(f"{base_url}/")
                         self.assertEqual(r_home.status_code, 200)
                         self.assertIn("SwarmDL", r_home.text)
+                        self.assertIn("opt-scrolls-auto", r_home.text)
+                        self.assertIn("urls-file", r_home.text)
 
                         # 2. Trigger scrape via API
                         target_url = f"http://127.0.0.1:{gallery_port}/gallery-b"
