@@ -8,13 +8,14 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import unquote, urljoin, urlparse
 
-from playwright.async_api import Browser, Response, async_playwright
+from playwright.async_api import Browser, BrowserContext, Response, async_playwright
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from .utils import (
     KNOWN_VIDEO_EXTS,
     VIDEO_CONTENT_TYPE_TO_EXT,
     is_stream_url,
+    load_netscape_cookies,
     pick_best_srcset_url,
 )
 
@@ -161,16 +162,24 @@ def _resolve_candidate(raw_val: str, final_url: str, *, allow_data: bool) -> str
     return urljoin(final_url, val).split("#", 1)[0]
 
 
-async def _extract_with_browser(
-    browser: Browser,
+async def _extract_with_context(
+    context: BrowserContext,
     url: str,
     *,
     scroll_passes: int,
     scroll_delay_ms: int,
     timeout_ms: int,
     max_pages: int = 1,
+    cookies_file: Path | None = None,
+    close_context: bool = True,
     notify: Callable[[str], None],
 ) -> ExtractionResult:
+    if cookies_file is not None:
+        pw_cookies = load_netscape_cookies(cookies_file)
+        if pw_cookies:
+            await context.add_cookies(pw_cookies)  # type: ignore[arg-type]
+            notify(f"Loaded {len(pw_cookies)} cookie(s) from {cookies_file.name}")
+
     network_video_items: list[tuple[str, str]] = []
 
     def on_response(response: Response) -> None:
@@ -188,10 +197,6 @@ async def _extract_with_browser(
         except Exception:
             pass
 
-    context = await browser.new_context(
-        viewport={"width": 1440, "height": 900},
-        ignore_https_errors=True,
-    )
     page = await context.new_page()
     page.on("response", on_response)
 
@@ -311,7 +316,9 @@ async def _extract_with_browser(
         raw_cookies = await context.cookies()
         cookies = {c["name"]: c["value"] for c in raw_cookies}
     finally:
-        await context.close()
+        await page.close()
+        if close_context:
+            await context.close()
 
     # Merge network-intercepted videos and streams
     for net_url, bucket in network_video_items:
@@ -332,6 +339,34 @@ async def _extract_with_browser(
     )
 
 
+async def _extract_with_browser(
+    browser: Browser,
+    url: str,
+    *,
+    scroll_passes: int,
+    scroll_delay_ms: int,
+    timeout_ms: int,
+    max_pages: int = 1,
+    cookies_file: Path | None = None,
+    notify: Callable[[str], None],
+) -> ExtractionResult:
+    context = await browser.new_context(
+        viewport={"width": 1440, "height": 900},
+        ignore_https_errors=True,
+    )
+    return await _extract_with_context(
+        context,
+        url,
+        scroll_passes=scroll_passes,
+        scroll_delay_ms=scroll_delay_ms,
+        timeout_ms=timeout_ms,
+        max_pages=max_pages,
+        cookies_file=cookies_file,
+        close_context=True,
+        notify=notify,
+    )
+
+
 async def extract_media_from_url(
     url: str,
     *,
@@ -341,17 +376,33 @@ async def extract_media_from_url(
     max_pages: int = 1,
     headed: bool = False,
     browser: Browser | None = None,
+    persistent_context: BrowserContext | None = None,
+    cookies_file: Path | None = None,
+    user_data_dir: Path | None = None,
     status_callback: Callable[[str], None] | None = None,
 ) -> ExtractionResult:
     """Render a page in Chromium, scroll to trigger lazy loading, and collect image & video URLs.
 
-    If ``browser`` is provided, reuses it with a fresh isolated BrowserContext (ideal for
-    parallel workers in bulk mode). Otherwise launches and closes its own browser instance.
+    If ``browser`` or ``persistent_context`` is provided, reuses it (ideal for parallel workers
+    in bulk mode). Otherwise launches and closes its own browser/profile instance.
     """
 
     def notify(msg: str) -> None:
         if status_callback:
             status_callback(msg)
+
+    if persistent_context is not None:
+        return await _extract_with_context(
+            persistent_context,
+            url,
+            scroll_passes=scroll_passes,
+            scroll_delay_ms=scroll_delay_ms,
+            timeout_ms=timeout_ms,
+            max_pages=max_pages,
+            cookies_file=cookies_file,
+            close_context=False,
+            notify=notify,
+        )
 
     if browser is not None:
         return await _extract_with_browser(
@@ -361,10 +412,31 @@ async def extract_media_from_url(
             scroll_delay_ms=scroll_delay_ms,
             timeout_ms=timeout_ms,
             max_pages=max_pages,
+            cookies_file=cookies_file,
             notify=notify,
         )
 
     async with async_playwright() as p:
+        if user_data_dir is not None:
+            notify(f"Launching Chromium with profile {user_data_dir}...")
+            ctx = await p.chromium.launch_persistent_context(
+                str(user_data_dir),
+                headless=not headed,
+                viewport={"width": 1440, "height": 900},
+                ignore_https_errors=True,
+            )
+            return await _extract_with_context(
+                ctx,
+                url,
+                scroll_passes=scroll_passes,
+                scroll_delay_ms=scroll_delay_ms,
+                timeout_ms=timeout_ms,
+                max_pages=max_pages,
+                cookies_file=cookies_file,
+                close_context=True,
+                notify=notify,
+            )
+
         notify("Launching headless Chromium...")
         owned_browser = await p.chromium.launch(headless=not headed)
         try:
@@ -375,6 +447,7 @@ async def extract_media_from_url(
                 scroll_delay_ms=scroll_delay_ms,
                 timeout_ms=timeout_ms,
                 max_pages=max_pages,
+                cookies_file=cookies_file,
                 notify=notify,
             )
         finally:

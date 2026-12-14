@@ -70,6 +70,7 @@ def _download_with_ytdlp_sync(
     *,
     referer: str,
     user_agent: str,
+    cookies_file: Path | None = None,
 ) -> list[Path]:
     """Download a video or HLS/DASH stream using yt-dlp and return newly created file paths."""
     import yt_dlp
@@ -93,6 +94,8 @@ def _download_with_ytdlp_sync(
     }
     if ffmpeg_path:
         ydl_opts["ffmpeg_location"] = ffmpeg_path
+    if cookies_file is not None:
+        ydl_opts["cookiefile"] = str(cookies_file)
 
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         ydl.download([url])
@@ -110,6 +113,7 @@ async def download_media(
     referer: str,
     user_agent: str,
     cookies: dict[str, str] | None = None,
+    cookies_file: Path | None = None,
     concurrency: int = 8,
     min_bytes: int = 0,
     min_width: int = 0,
@@ -355,6 +359,7 @@ async def download_media(
                         output_dir,
                         referer=referer,
                         user_agent=user_agent,
+                        cookies_file=cookies_file,
                     )
                 if created:
                     total_created_size = sum(p.stat().st_size for p in created)

@@ -160,6 +160,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Show the Chromium browser window while scraping.",
     )
     parser.add_argument(
+        "--cookies",
+        type=Path,
+        help="Path to a Netscape cookies.txt file to inject into browser & downloader sessions.",
+    )
+    parser.add_argument(
+        "--user-data-dir",
+        type=Path,
+        help="Path to a Chromium user data directory to reuse a logged-in browser profile.",
+    )
+    parser.add_argument(
         "-q",
         "--quiet",
         action="store_true",
@@ -297,6 +307,8 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
                 timeout_ms=max(5, args.timeout) * 1000,
                 max_pages=max(1, getattr(args, "pages", 1)),
                 headed=args.headed,
+                cookies_file=getattr(args, "cookies", None),
+                user_data_dir=getattr(args, "user_data_dir", None),
                 status_callback=on_status,
             )
     except Exception as exc:
@@ -410,6 +422,7 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
             referer=extraction.page_url,
             user_agent=extraction.user_agent,
             cookies=extraction.cookies,
+            cookies_file=getattr(args, "cookies", None),
             concurrency=args.concurrency,
             min_bytes=args.min_bytes,
             min_width=max(0, getattr(args, "min_width", 0)),
@@ -585,6 +598,8 @@ async def scrape_bulk_urls(raw_urls: list[str], args: argparse.Namespace) -> int
                 allowed_formats=parse_allowed_formats(getattr(args, "formats", "")),
                 timeout_ms=max(5, args.timeout) * 1000,
                 headed=args.headed,
+                cookies_file=getattr(args, "cookies", None),
+                user_data_dir=getattr(args, "user_data_dir", None),
                 on_worker_start=on_worker_start,
                 on_worker_status=on_worker_status,
                 on_job_found=on_job_found,

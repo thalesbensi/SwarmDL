@@ -359,6 +359,47 @@ def get_image_dimensions(data: bytes, ext: str) -> tuple[int, int] | None:
         return None
 
 
+def load_netscape_cookies(path: Path) -> list[dict[str, object]]:
+    """Parse a Netscape cookies.txt file into Playwright-compatible cookie dicts."""
+    cookies: list[dict[str, object]] = []
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        http_only = False
+        if line.startswith("#HttpOnly_"):
+            http_only = True
+            line = line[len("#HttpOnly_"):]
+        elif line.startswith("#"):
+            continue
+
+        parts = line.split("\t")
+        if len(parts) < 7:
+            continue
+
+        domain, _flag, cookie_path, secure_str, expires_str, name, value = parts[:7]
+        if not name or not domain:
+            continue
+
+        cookie: dict[str, object] = {
+            "name": name,
+            "value": value,
+            "domain": domain,
+            "path": cookie_path or "/",
+            "secure": secure_str.upper() == "TRUE",
+            "httpOnly": http_only,
+        }
+        try:
+            expires_val = int(expires_str)
+            if expires_val > 0:
+                cookie["expires"] = expires_val
+        except ValueError:
+            pass
+
+        cookies.append(cookie)
+    return cookies
+
+
 def decode_data_uri(data_uri: str) -> tuple[bytes, str] | None:
     """Decode a data:image/... URI into (raw_bytes, extension)."""
     match = re.match(r"^data:(image/[a-zA-Z0-9.+-]+)(;[^,]*)?,(.*)$", data_uri, re.DOTALL)

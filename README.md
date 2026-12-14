@@ -113,6 +113,8 @@ You can feed a batch of URLs in any of these ways:
 | `--formats` | *(all)* | Comma-separated allowed file extensions (e.g. `jpg,png,webp,mp4`) |
 | `--timeout` | `30` | Page load timeout in seconds |
 | `--headed` | `false` | Show the Chromium browser window while scraping |
+| `--cookies` | *(none)* | Path to a Netscape `cookies.txt` file for authenticated sites |
+| `--user-data-dir` | *(none)* | Path to a Chromium profile directory to reuse a logged-in session |
 | `-q, --quiet` | `false` | Hide per-file log lines and show only progress bar & summary |
 
 ## Output Structure

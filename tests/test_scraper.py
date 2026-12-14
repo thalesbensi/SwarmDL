@@ -23,6 +23,7 @@ from image_scraper.utils import (
     detect_video_extension,
     get_image_dimensions,
     is_stream_url,
+    load_netscape_cookies,
     normalize_url,
     parse_allowed_formats,
     pick_best_srcset_url,
@@ -114,6 +115,22 @@ class UtilsTests(unittest.TestCase):
         self.assertIsNone(parse_allowed_formats(""))
         self.assertEqual(get_image_dimensions(PNG_1X1, ".png"), (1, 1))
         self.assertIsNone(get_image_dimensions(SVG_SAMPLE, ".svg"))
+
+    def test_load_netscape_cookies(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cf = Path(tmp) / "cookies.txt"
+            cf.write_text(
+                "# Netscape HTTP Cookie File\n"
+                "example.com\tFALSE\t/\tTRUE\t1999999999\tsid\tabc123\n"
+                "#HttpOnly_.example.com\tTRUE\t/app\tFALSE\t0\tauth\txyz\n",
+                encoding="utf-8",
+            )
+            parsed = load_netscape_cookies(cf)
+            self.assertEqual(len(parsed), 2)
+            self.assertEqual(parsed[0]["name"], "sid")
+            self.assertEqual(parsed[0]["secure"], True)
+            self.assertEqual(parsed[1]["name"], "auth")
+            self.assertEqual(parsed[1]["httpOnly"], True)
 
 
 class _MockGalleryHandler(BaseHTTPRequestHandler):
@@ -373,6 +390,68 @@ class EndToEndScraperTests(unittest.TestCase):
 
                 saved_names = sorted(p.name for p in (gallerie_dir / url_to_folder_name(url)).iterdir())
                 self.assertEqual(saved_names, ["page1.png", "page2.png"])
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_cookies_import_for_authenticated_page(self) -> None:
+        class _AuthHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+            def do_GET(self) -> None:  # noqa: N802
+                cookie_hdr = self.headers.get("Cookie", "")
+                if "session=secret123" not in cookie_hdr:
+                    self._send(403, "text/plain", b"Forbidden")
+                    return
+                if self.path == "/private":
+                    body = b'<!doctype html><html><body><img src="/private-img.png" /></body></html>'
+                    self._send(200, "text/html", body)
+                elif self.path == "/private-img.png":
+                    self._send(200, "image/png", PNG_1X1)
+                else:
+                    self._send(404, "text/plain", b"404")
+
+            def _send(self, code: int, ct: str, body: bytes) -> None:
+                self.send_response(code)
+                self.send_header("Content-Type", ct)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _AuthHandler)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                gallerie_dir = tmp_path / "gallerie"
+                cookies_file = tmp_path / "cookies.txt"
+                cookies_file.write_text(
+                    "# Netscape HTTP Cookie File\n"
+                    "127.0.0.1\tFALSE\t/\tFALSE\t0\tsession\tsecret123\n",
+                    encoding="utf-8",
+                )
+
+                parser = build_parser()
+                args = parser.parse_args(
+                    [
+                        "--output",
+                        str(gallerie_dir),
+                        "--scrolls",
+                        "0",
+                        "--cookies",
+                        str(cookies_file),
+                    ]
+                )
+                url = f"http://127.0.0.1:{port}/private"
+                rc = asyncio.run(scrape_single_url(url, args))
+                self.assertEqual(rc, 0)
+
+                saved = list((gallerie_dir / url_to_folder_name(url)).iterdir())
+                self.assertEqual(len(saved), 1)
+                self.assertEqual(saved[0].name, "private-img.png")
         finally:
             server.shutdown()
             server.server_close()

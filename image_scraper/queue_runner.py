@@ -118,6 +118,8 @@ async def run_bulk_queue(
     allowed_formats: set[str] | None = None,
     timeout_ms: int = 30_000,
     headed: bool = False,
+    cookies_file: Path | None = None,
+    user_data_dir: Path | None = None,
     on_worker_start: Callable[[int, int, str], None] | None = None,
     on_worker_status: Callable[[int, str, str], None] | None = None,
     on_job_found: Callable[[int, str, int, str], None] | None = None,
@@ -136,7 +138,18 @@ async def run_bulk_queue(
     results: dict[int, JobResult] = {}
 
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=not headed)
+        shared_browser = None
+        shared_persistent_ctx = None
+        if user_data_dir is not None:
+            shared_persistent_ctx = await p.chromium.launch_persistent_context(
+                str(user_data_dir),
+                headless=not headed,
+                viewport={"width": 1440, "height": 900},
+                ignore_https_errors=True,
+            )
+        else:
+            shared_browser = await p.chromium.launch(headless=not headed)
+
         try:
 
             async def worker_loop(worker_id: int) -> None:
@@ -157,7 +170,9 @@ async def run_bulk_queue(
                             timeout_ms=timeout_ms,
                             max_pages=max(1, max_pages),
                             headed=headed,
-                            browser=browser,
+                            browser=shared_browser,
+                            persistent_context=shared_persistent_ctx,
+                            cookies_file=cookies_file,
                             status_callback=(
                                 (lambda msg, _wid=worker_id, _u=url: on_worker_status(_wid, _u, msg))
                                 if on_worker_status
@@ -196,6 +211,7 @@ async def run_bulk_queue(
                                 referer=extraction.page_url,
                                 user_agent=extraction.user_agent,
                                 cookies=extraction.cookies,
+                                cookies_file=cookies_file,
                                 concurrency=concurrency,
                                 min_bytes=min_bytes,
                                 min_width=min_width,
@@ -235,6 +251,9 @@ async def run_bulk_queue(
             ]
             await asyncio.gather(*worker_tasks)
         finally:
-            await browser.close()
+            if shared_persistent_ctx is not None:
+                await shared_persistent_ctx.close()
+            if shared_browser is not None:
+                await shared_browser.close()
 
     return [results[i] for i in sorted(results)]
