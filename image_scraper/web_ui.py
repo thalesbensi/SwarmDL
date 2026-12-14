@@ -512,6 +512,66 @@ DASHBOARD_HTML = r"""<!doctype html>
       gap: 10px;
       margin-bottom: 16px;
     }
+    .gallery-explorer {
+      display: grid;
+      grid-template-columns: 270px 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 820px) {
+      .gallery-explorer {
+        grid-template-columns: 1fr;
+      }
+    }
+    .dir-sidebar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      position: sticky;
+      top: 74px;
+      max-height: calc(100vh - 96px);
+      overflow-y: auto;
+    }
+    .dir-sidebar-title {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: var(--muted);
+      margin: 0 0 8px 4px;
+    }
+    .dir-item {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      padding: 8px 10px;
+      color: var(--text);
+      cursor: pointer;
+      margin-bottom: 4px;
+    }
+    .dir-item:hover {
+      background: var(--surface-2);
+    }
+    .dir-item.active {
+      background: var(--surface-2);
+      border-color: var(--accent);
+    }
+    .dir-item-name {
+      font-size: 0.86rem;
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .dir-item-meta {
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
     .folder-card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -670,6 +730,9 @@ DASHBOARD_HTML = r"""<!doctype html>
       <div class="gallery-toolbar">
         <div id="gallery-stats" style="color: var(--muted); font-size: 0.9rem;">Loading gallery...</div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <select id="g-folder" onchange="selectFolder(this.value)" title="Select directory">
+            <option value="__all__">All Folders</option>
+          </select>
           <input id="g-search" type="search" placeholder="Filter folders or files..." oninput="renderGallery()" />
           <select id="g-kind" onchange="renderGallery()">
             <option value="all">All Media</option>
@@ -680,7 +743,13 @@ DASHBOARD_HTML = r"""<!doctype html>
           <button class="btn secondary" onclick="runDedupe()">Dedupe</button>
         </div>
       </div>
-      <div id="gallery-list"></div>
+      <div class="gallery-explorer">
+        <aside class="dir-sidebar" id="dir-sidebar">
+          <div class="dir-sidebar-title">Directories</div>
+          <div id="dir-list"></div>
+        </aside>
+        <div id="gallery-list"></div>
+      </div>
     </div>
   </div>
 
@@ -694,6 +763,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     let logCursor = 0;
     let pollTimer = null;
     let galleryData = null;
+    let selectedFolder = "__all__";
 
     function fmtBytes(b) {
       if (b < 1024) return b + " B";
@@ -811,7 +881,43 @@ DASHBOARD_HTML = r"""<!doctype html>
       galleryData = await res.json();
       document.getElementById("gallery-stats").textContent =
         `${galleryData.total_folders} folder(s) · ${galleryData.total_images} image(s) · ${galleryData.total_videos} video(s) · ${fmtBytes(galleryData.total_bytes)}`;
+
+      const folderNames = new Set(galleryData.folders.map(f => f.name));
+      if (selectedFolder !== "__all__" && !folderNames.has(selectedFolder)) {
+        selectedFolder = "__all__";
+      }
+      renderDirectoryControls();
       renderGallery();
+    }
+
+    function selectFolder(folderName) {
+      selectedFolder = folderName || "__all__";
+      document.getElementById("g-folder").value = selectedFolder;
+      renderDirectoryControls();
+      renderGallery();
+    }
+
+    function renderDirectoryControls() {
+      if (!galleryData) return;
+      const sel = document.getElementById("g-folder");
+      sel.innerHTML = `<option value="__all__">All Folders (${galleryData.total_folders})</option>` +
+        galleryData.folders.map(f =>
+          `<option value="${escapeAttr(f.name)}">${escapeHtml(f.name)} (${f.images + f.videos})</option>`
+        ).join("");
+      sel.value = selectedFolder;
+
+      const dirList = document.getElementById("dir-list");
+      const allBtn = `
+        <button type="button" class="dir-item ${selectedFolder === '__all__' ? 'active' : ''}" onclick="selectFolder('__all__')">
+          <span class="dir-item-name">&#128193; All Folders</span>
+          <span class="dir-item-meta">${galleryData.total_folders} dir · ${galleryData.total_images} img · ${galleryData.total_videos} vid</span>
+        </button>`;
+      const folderBtns = galleryData.folders.map(f => `
+        <button type="button" class="dir-item ${selectedFolder === f.name ? 'active' : ''}" title="${escapeAttr(f.name)}" onclick="selectFolder('${escapeAttr(f.name)}')">
+          <span class="dir-item-name">&#128194; ${escapeHtml(f.name)}</span>
+          <span class="dir-item-meta">${f.images} img · ${f.videos} vid · ${fmtBytes(f.bytes)}</span>
+        </button>`).join("");
+      dirList.innerHTML = allBtn + folderBtns;
     }
 
     function renderGallery() {
@@ -822,6 +928,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       root.innerHTML = "";
 
       for (const f of galleryData.folders) {
+        if (selectedFolder !== "__all__" && f.name !== selectedFolder) continue;
         const folderMatch = !q || f.name.toLowerCase().includes(q) || (f.source_url || "").toLowerCase().includes(q);
         const visibleFiles = f.files.filter(file => {
           const kindOk = kind === "all" || file.kind === kind;
