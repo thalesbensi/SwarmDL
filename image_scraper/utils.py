@@ -501,3 +501,24 @@ def build_unique_filepath(
         candidate = dest_dir / f"{stem}_{counter}{ext}"
         counter += 1
     return candidate
+
+
+def parse_playwright_proxy(proxy_url: str) -> dict[str, str]:
+    """Convert a proxy URL (http://user:pass@host:port or socks5://...) into a Playwright proxy dict."""
+    cleaned = proxy_url.strip()
+    if not cleaned:
+        raise ValueError("Proxy URL cannot be empty.")
+    if "://" not in cleaned:
+        cleaned = f"http://{cleaned}"
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in {"http", "https", "socks5", "socks5h"} or not parsed.hostname:
+        raise ValueError(f"Invalid proxy URL: {proxy_url!r}")
+
+    port_part = f":{parsed.port}" if parsed.port else ""
+    scheme = "socks5" if parsed.scheme == "socks5h" else parsed.scheme
+    result: dict[str, str] = {"server": f"{scheme}://{parsed.hostname}{port_part}"}
+    if parsed.username:
+        result["username"] = unquote(parsed.username)
+    if parsed.password:
+        result["password"] = unquote(parsed.password)
+    return result

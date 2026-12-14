@@ -72,6 +72,7 @@ def _download_with_ytdlp_sync(
     referer: str,
     user_agent: str,
     cookies_file: Path | None = None,
+    proxy: str | None = None,
 ) -> list[Path]:
     """Download a video or HLS/DASH stream using yt-dlp and return newly created file paths."""
     import yt_dlp
@@ -97,6 +98,8 @@ def _download_with_ytdlp_sync(
         ydl_opts["ffmpeg_location"] = ffmpeg_path
     if cookies_file is not None:
         ydl_opts["cookiefile"] = str(cookies_file)
+    if proxy:
+        ydl_opts["proxy"] = proxy
 
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         ydl.download([url])
@@ -122,6 +125,7 @@ async def download_media(
     allowed_formats: set[str] | None = None,
     convert_to: str | None = None,
     sequential: bool = False,
+    proxy: str | None = None,
     timeout_seconds: float = 30.0,
     progress_callback: Callable[[DownloadEvent], None] | None = None,
 ) -> DownloadSummary:
@@ -157,6 +161,7 @@ async def download_media(
         cookies=cookies or {},
         follow_redirects=True,
         timeout=httpx.Timeout(timeout_seconds),
+        proxy=proxy or None,
         verify=False,
     ) as client:
 
@@ -387,6 +392,7 @@ async def download_media(
                         referer=referer,
                         user_agent=user_agent,
                         cookies_file=cookies_file,
+                        proxy=proxy,
                     )
                 if created:
                     total_created_size = sum(p.stat().st_size for p in created)

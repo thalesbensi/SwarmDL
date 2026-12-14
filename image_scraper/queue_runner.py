@@ -17,7 +17,7 @@ from .downloader import (
     has_ytdlp_extractor,
 )
 from .extractor import extract_media_from_url
-from .utils import normalize_url, url_to_folder_name
+from .utils import normalize_url, parse_playwright_proxy, url_to_folder_name
 
 
 @dataclass
@@ -143,6 +143,7 @@ async def run_bulk_queue(
     headed: bool = False,
     cookies_file: Path | None = None,
     user_data_dir: Path | None = None,
+    proxy: str | None = None,
     on_worker_start: Callable[[int, int, str], None] | None = None,
     on_worker_status: Callable[[int, str, str], None] | None = None,
     on_job_found: Callable[[int, str, int, str], None] | None = None,
@@ -161,6 +162,7 @@ async def run_bulk_queue(
     results: dict[int, JobResult] = {}
 
     async with async_playwright() as p:
+        pw_proxy = parse_playwright_proxy(proxy) if proxy else None
         shared_browser = None
         shared_persistent_ctx = None
         if user_data_dir is not None:
@@ -169,9 +171,10 @@ async def run_bulk_queue(
                 headless=not headed,
                 viewport={"width": 1440, "height": 900},
                 ignore_https_errors=True,
+                proxy=pw_proxy,  # type: ignore[arg-type]
             )
         else:
-            shared_browser = await p.chromium.launch(headless=not headed)
+            shared_browser = await p.chromium.launch(headless=not headed, proxy=pw_proxy)  # type: ignore[arg-type]
 
         try:
 
@@ -242,6 +245,7 @@ async def run_bulk_queue(
                                 allowed_formats=allowed_formats,
                                 convert_to=convert_to,
                                 sequential=sequential,
+                                proxy=proxy,
                                 progress_callback=(
                                     (lambda ev, _wid=worker_id, _u=extraction.page_url: on_job_progress(_wid, _u, ev))
                                     if on_job_progress

@@ -55,7 +55,12 @@ from .queue_runner import (
     run_bulk_queue,
     save_failed_urls,
 )
-from .utils import normalize_url, parse_allowed_formats, url_to_folder_name
+from .utils import (
+    normalize_url,
+    parse_allowed_formats,
+    parse_playwright_proxy,
+    url_to_folder_name,
+)
 
 console = Console()
 _LAST_SAVED_FOLDER: Path | None = None
@@ -225,6 +230,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to a Chromium user data directory to reuse a logged-in browser profile.",
     )
     parser.add_argument(
+        "--proxy",
+        type=str,
+        default=None,
+        help="HTTP or SOCKS5 proxy URL (e.g. 'http://127.0.0.1:8080' or 'socks5://user:pass@host:1080').",
+    )
+    parser.add_argument(
         "-q",
         "--quiet",
         action="store_true",
@@ -380,6 +391,7 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
                 headed=args.headed,
                 cookies_file=getattr(args, "cookies", None),
                 user_data_dir=getattr(args, "user_data_dir", None),
+                proxy=getattr(args, "proxy", None),
                 status_callback=on_status,
             )
     except Exception as exc:
@@ -502,6 +514,7 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
             allowed_formats=parse_allowed_formats(getattr(args, "formats", "")),
             convert_to=getattr(args, "convert", None),
             sequential=getattr(args, "sequential", False),
+            proxy=getattr(args, "proxy", None),
             progress_callback=on_progress,
         )
 
@@ -691,6 +704,7 @@ async def scrape_bulk_urls(raw_urls: list[str], args: argparse.Namespace) -> int
                 headed=args.headed,
                 cookies_file=getattr(args, "cookies", None),
                 user_data_dir=getattr(args, "user_data_dir", None),
+                proxy=getattr(args, "proxy", None),
                 on_worker_start=on_worker_start,
                 on_worker_status=on_worker_status,
                 on_job_found=on_job_found,
@@ -898,10 +912,18 @@ def apply_interactive_setting(args: argparse.Namespace, key: str, raw_value: str
         args.sequential = _parse_bool(val_unquoted)
         return f"sequential = {'on' if args.sequential else 'off'}"
 
+    if opt == "proxy":
+        if low in {"none", "null", "clear", "off", "-"}:
+            args.proxy = None
+            return "proxy = none"
+        parse_playwright_proxy(val_unquoted)  # Validate syntax
+        args.proxy = val_unquoted
+        return f"proxy = {args.proxy}"
+
     raise ValueError(
         f"Unknown setting {key!r}. Available: media, workers, pages, scrolls, concurrency, "
         "timeout, min-bytes, min-width, min-height, formats, convert, cookies, "
-        "user-data-dir, output, headed, quiet, index, sequential."
+        "user-data-dir, output, headed, quiet, index, sequential, proxy."
     )
 
 
@@ -928,6 +950,7 @@ def _print_config(args: argparse.Namespace) -> None:
     table.add_row("quiet", "on" if args.quiet else "off", "set quiet on | off")
     table.add_row("index", "off" if getattr(args, "no_index", False) else "on", "set index on | off")
     table.add_row("sequential", "on" if getattr(args, "sequential", False) else "off", "set sequential on | off")
+    table.add_row("proxy", str(getattr(args, "proxy", None) or "none"), "set proxy http://127.0.0.1:8080")
 
     console.print(table)
 

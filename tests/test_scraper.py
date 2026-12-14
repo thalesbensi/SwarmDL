@@ -45,6 +45,7 @@ from image_scraper.utils import (
     load_netscape_cookies,
     normalize_url,
     parse_allowed_formats,
+    parse_playwright_proxy,
     pick_best_srcset_url,
     url_to_folder_name,
 )
@@ -261,6 +262,25 @@ class UtilsTests(unittest.TestCase):
         self.assertEqual(args2.scrolls, "auto")
         apply_interactive_setting(args2, "scrolls", "7")
         self.assertEqual(args2.scrolls, 7)
+
+    def test_proxy_parsing_and_interactive_setting(self) -> None:
+        self.assertEqual(
+            parse_playwright_proxy("http://127.0.0.1:8080"),
+            {"server": "http://127.0.0.1:8080"},
+        )
+        self.assertEqual(
+            parse_playwright_proxy("socks5://alice:secret@proxy.test:1080"),
+            {"server": "socks5://proxy.test:1080", "username": "alice", "password": "secret"},
+        )
+        with self.assertRaises(ValueError):
+            parse_playwright_proxy("ftp://bad.proxy:21")
+
+        parser = build_parser()
+        args = parser.parse_args([])
+        apply_interactive_setting(args, "proxy", "http://127.0.0.1:8080")
+        self.assertEqual(args.proxy, "http://127.0.0.1:8080")
+        apply_interactive_setting(args, "proxy", "none")
+        self.assertIsNone(args.proxy)
 
 
 class _MockGalleryHandler(BaseHTTPRequestHandler):

@@ -16,6 +16,7 @@ from .utils import (
     VIDEO_CONTENT_TYPE_TO_EXT,
     is_stream_url,
     load_netscape_cookies,
+    parse_playwright_proxy,
     pick_best_srcset_url,
 )
 
@@ -394,6 +395,7 @@ async def extract_media_from_url(
     persistent_context: BrowserContext | None = None,
     cookies_file: Path | None = None,
     user_data_dir: Path | None = None,
+    proxy: str | None = None,
     status_callback: Callable[[str], None] | None = None,
 ) -> ExtractionResult:
     """Render a page in Chromium, scroll to trigger lazy loading, and collect image & video URLs.
@@ -432,6 +434,7 @@ async def extract_media_from_url(
         )
 
     async with async_playwright() as p:
+        pw_proxy = parse_playwright_proxy(proxy) if proxy else None
         if user_data_dir is not None:
             notify(f"Launching Chromium with profile {user_data_dir}...")
             ctx = await p.chromium.launch_persistent_context(
@@ -439,6 +442,7 @@ async def extract_media_from_url(
                 headless=not headed,
                 viewport={"width": 1440, "height": 900},
                 ignore_https_errors=True,
+                proxy=pw_proxy,  # type: ignore[arg-type]
             )
             return await _extract_with_context(
                 ctx,
@@ -453,7 +457,7 @@ async def extract_media_from_url(
             )
 
         notify("Launching headless Chromium...")
-        owned_browser = await p.chromium.launch(headless=not headed)
+        owned_browser = await p.chromium.launch(headless=not headed, proxy=pw_proxy)  # type: ignore[arg-type]
         try:
             return await _extract_with_browser(
                 owned_browser,
