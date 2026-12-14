@@ -1277,10 +1277,26 @@ def _print_config(args: argparse.Namespace) -> None:
     console.print(table)
 
 
+SWARMDL_ASCII_ART = [
+    (r" ____                              ____  _     ", "#38bdf8"),
+    (r"/ ___|_      ____ _ _ __ _ __ ___ |  _ \| |    ", "#60a5fa"),
+    (r"\___ \ \ /\ / / _` | '__| '_ ` _ \| | | | |    ", "#818cf8"),
+    (r" ___) \ V  V / (_| | |  | | | | | | |_| | |___ ", "#a78bfa"),
+    (r"|____/ \_/\_/ \__,_|_|  |_| |_| |_|____/|_____|", "#c084fc"),
+]
+
+
+def _print_banner() -> None:
+    console.print()
+    for line, color in SWARMDL_ASCII_ART:
+        console.print(f"[bold {color}]{escape(line)}[/bold {color}]")
+    console.print("[dim]  Terminal Image & Video Scraper  •  Parallel Playwright Workers[/dim]\n")
+
+
 async def _run_interactive(args: argparse.Namespace) -> int:
+    _print_banner()
     console.print(
         Panel.fit(
-            "[bold cyan]SwarmDL[/bold cyan] [dim]— Image & Video Scraper[/dim]\n"
             f"Saves each URL's images and videos into its own folder inside [bold]{args.output}/[/bold].\n"
             f"Bulk workers: [bold]{args.workers}[/bold]  |  Media: [bold]{args.media}[/bold]  |  "
             f"Pages: [bold]{getattr(args, 'pages', 1)}[/bold]\n\n"
