@@ -143,6 +143,7 @@ You can feed a batch of URLs in any of these ways:
 | `--delay` | `0` | Polite delay in seconds between requests/pages to avoid rate limits |
 | `--zip` | `false` | Pack each scraped folder into a `.zip` archive inside `<output>/` |
 | `--stats` | `false` | Display a table of downloaded folders, counts, and disk usage, then exit |
+| `--skip-existing` | `false` | Skip URLs already recorded in `<output>/manifest.json` whose folders still exist |
 
 ## Output Structure
 

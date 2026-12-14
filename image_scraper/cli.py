@@ -44,7 +44,12 @@ from .downloader import (
     has_ytdlp_extractor,
 )
 from .extractor import extract_media_from_url
-from .gallery_index import build_gallery_index, collect_gallery_stats, update_manifest
+from .gallery_index import (
+    build_gallery_index,
+    collect_gallery_stats,
+    get_scraped_urls,
+    update_manifest,
+)
 from .queue_runner import (
     JobResult,
     format_source_breakdown,
@@ -280,6 +285,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Show a summary table of all downloaded folders and storage usage in <output>/, then exit.",
     )
+    parser.add_argument(
+        "--skip-existing",
+        action="store_true",
+        help="Skip URLs already recorded in <output>/manifest.json whose folders still exist.",
+    )
     return parser
 
 
@@ -409,6 +419,13 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
 
     folder_name = url_to_folder_name(url)
     dest_dir = args.output / folder_name
+
+    if getattr(args, "skip_existing", False) and not getattr(args, "dry_run", False):
+        scraped = get_scraped_urls(args.output)
+        if url.rstrip("/") in scraped or (dest_dir.is_dir() and any(dest_dir.iterdir())):
+            _log(console, "SKIP", "yellow", f"Already scraped (skip-existing): {escape(url)}")
+            return 0
+
     _log(console, "INFO", "bold cyan", f"Target folder: [bold]{escape(str(dest_dir))}[/bold]")
 
     try:
@@ -608,6 +625,25 @@ async def scrape_bulk_urls(raw_urls: list[str], args: argparse.Namespace) -> int
     if not valid_urls:
         _log(console, "ERROR", "bold red", "No valid URLs to process.")
         return 1
+
+    if getattr(args, "skip_existing", False) and not getattr(args, "dry_run", False):
+        scraped = get_scraped_urls(args.output)
+        remaining: list[str] = []
+        skipped_count = 0
+        for u in valid_urls:
+            folder = args.output / url_to_folder_name(u)
+            if u.rstrip("/") in scraped or (folder.is_dir() and any(folder.iterdir())):
+                skipped_count += 1
+                if not args.quiet:
+                    _log(console, "SKIP", "yellow", f"Already scraped: {escape(u)}")
+            else:
+                remaining.append(u)
+        if skipped_count:
+            _log(console, "INFO", "cyan", f"Skipped {skipped_count} already-scraped URL(s).")
+        valid_urls = remaining
+        if not valid_urls:
+            _log(console, "INFO", "green", "All URLs were already scraped. Nothing to do.")
+            return 0
 
     if len(valid_urls) == 1:
         return await scrape_single_url(valid_urls[0], args)
@@ -1017,10 +1053,14 @@ def apply_interactive_setting(args: argparse.Namespace, key: str, raw_value: str
         args.zip_output = _parse_bool(val_unquoted)
         return f"zip = {'on' if args.zip_output else 'off'}"
 
+    if opt == "skip-existing":
+        args.skip_existing = _parse_bool(val_unquoted)
+        return f"skip-existing = {'on' if args.skip_existing else 'off'}"
+
     raise ValueError(
         f"Unknown setting {key!r}. Available: media, workers, pages, scrolls, concurrency, "
         "timeout, min-bytes, min-width, min-height, formats, convert, cookies, "
-        "user-data-dir, output, headed, quiet, index, sequential, proxy, dry-run, delay, zip."
+        "user-data-dir, output, headed, quiet, index, sequential, proxy, dry-run, delay, zip, skip-existing."
     )
 
 
@@ -1099,6 +1139,7 @@ def _print_config(args: argparse.Namespace) -> None:
     table.add_row("dry-run", "on" if getattr(args, "dry_run", False) else "off", "set dry-run on | off")
     table.add_row("delay", f"{getattr(args, 'delay', 0.0)}s", "set delay 1.5")
     table.add_row("zip", "on" if getattr(args, "zip_output", False) else "off", "set zip on | off")
+    table.add_row("skip-existing", "on" if getattr(args, "skip_existing", False) else "off", "set skip-existing on | off")
 
     console.print(table)
 

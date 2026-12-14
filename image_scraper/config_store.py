@@ -33,6 +33,9 @@ SETTING_FIELDS = (
     "dry_run",
     "delay",
     "zip_output",
+    "skip_existing",
+    "user_agent",
+    "headers",
 )
 
 

@@ -40,6 +40,31 @@ def update_manifest(
     return manifest_path
 
 
+def get_scraped_urls(base_dir: Path) -> set[str]:
+    """Return the set of source URLs recorded in manifest.json whose folders still exist."""
+    manifest_path = base_dir / "manifest.json"
+    if not manifest_path.is_file():
+        return set()
+    try:
+        loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception:
+        return set()
+    if not isinstance(loaded, dict):
+        return set()
+
+    scraped: set[str] = set()
+    for folder_name, meta in loaded.items():
+        if not isinstance(meta, dict):
+            continue
+        folder = base_dir / folder_name
+        if not folder.is_dir():
+            continue
+        src = str(meta.get("source_url", "")).strip()
+        if src:
+            scraped.add(src.rstrip("/"))
+    return scraped
+
+
 def collect_gallery_stats(base_dir: Path) -> list[dict[str, object]]:
     """Collect per-folder image/video counts, byte sizes, and manifest metadata inside base_dir."""
     if not base_dir.is_dir():

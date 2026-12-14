@@ -27,7 +27,7 @@ from image_scraper.config_store import (
     save_preset,
 )
 from image_scraper.downloader import has_ytdlp_extractor
-from image_scraper.gallery_index import collect_gallery_stats, update_manifest
+from image_scraper.gallery_index import collect_gallery_stats, get_scraped_urls, update_manifest
 from image_scraper.queue_runner import (
     load_failed_urls,
     load_urls_from_file,
@@ -335,6 +335,12 @@ class UtilsTests(unittest.TestCase):
             self.assertEqual(rows[0]["bytes"], len(PNG_1X1) + len(MP4_SAMPLE))
             self.assertTrue(rows[0]["has_zip"])
             self.assertEqual(rows[0]["source_url"], "https://site-a.test/gallery")
+            self.assertEqual(get_scraped_urls(base), {"https://site-a.test/gallery"})
+
+        parser = build_parser()
+        args = parser.parse_args([])
+        apply_interactive_setting(args, "skip-existing", "on")
+        self.assertTrue(args.skip_existing)
 
 
 class _MockGalleryHandler(BaseHTTPRequestHandler):
