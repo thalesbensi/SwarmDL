@@ -29,16 +29,28 @@ A terminal-based Python **image and video scraper** powered by **Playwright**, *
    python -m venv .venv
    .\.venv\Scripts\Activate.ps1
    ```
-2. Install Python dependencies:
+2. Install SwarmDL and its dependencies (this also installs the `swarmdl` CLI command):
    ```powershell
-   pip install -r requirements.txt
+   pip install -e .
    ```
+   *(Or install dependencies only with `pip install -r requirements.txt`.)*
 3. Install Playwright's Chromium browser:
    ```powershell
    python -m playwright install chromium
    ```
 
 ## Usage
+
+### Global CLI command (`swarmdl`)
+
+Once installed with `pip install -e .` (in your activated venv or globally), you can run `swarmdl` from any directory:
+
+```powershell
+swarmdl
+swarmdl https://example.com
+swarmdl -f urls.txt -w 4 --convert jpg --zip
+swarmdl --stats
+```
 
 ### Windows batch launcher (`swarmdl.bat`)
 
@@ -152,6 +164,7 @@ gallerie/
 
 ```text
 SwarmDL/
+├── pyproject.toml          # Package metadata & `swarmdl` console script entry point
 ├── scraper.py              # CLI entry point
 ├── swarmdl.bat             # Windows launcher (UTF-8 + venv)
 ├── requirements.txt        # Python dependencies

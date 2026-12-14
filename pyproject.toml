@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "swarmdl"
+version = "1.0.0"
+description = "Terminal-based Python image & video scraper powered by Playwright, httpx, Rich, and yt-dlp."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "playwright>=1.49.0",
+    "httpx>=0.28.0",
+    "rich>=13.9.0",
+    "yt-dlp>=2025.1.0",
+    "pillow>=11.0.0",
+]
+
+[project.scripts]
+swarmdl = "image_scraper.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["image_scraper*"]
