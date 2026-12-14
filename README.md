@@ -137,6 +137,8 @@ You can feed a batch of URLs in any of these ways:
 | `--cookies` | *(none)* | Path to a Netscape `cookies.txt` file for authenticated sites |
 | `--user-data-dir` | *(none)* | Path to a Chromium profile directory to reuse a logged-in session |
 | `--proxy` | *(none)* | HTTP or SOCKS5 proxy URL for Playwright, `httpx`, and `yt-dlp` |
+| `--user-agent` | *(default)* | Custom User-Agent string for Playwright, `httpx`, and `yt-dlp` |
+| `-H, --header` | *(none)* | Extra HTTP header in `Key: Value` format (repeatable) |
 | `-q, --quiet` | `false` | Hide per-file log lines and show only progress bar & summary |
 | `--no-index` | `false` | Skip updating `gallerie/index.html` and `gallerie/manifest.json` |
 | `--preset` | *(none)* | Load a saved named preset from `~/.swarmdl_config.json` |

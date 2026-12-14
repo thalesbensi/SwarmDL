@@ -64,6 +64,7 @@ from .queue_runner import (
 from .utils import (
     normalize_url,
     parse_allowed_formats,
+    parse_http_headers,
     parse_playwright_proxy,
     url_to_folder_name,
     zip_folder,
@@ -241,6 +242,20 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default=None,
         help="HTTP or SOCKS5 proxy URL (e.g. 'http://127.0.0.1:8080' or 'socks5://user:pass@host:1080').",
+    )
+    parser.add_argument(
+        "--user-agent",
+        type=str,
+        default=None,
+        help="Custom User-Agent string for Playwright, httpx, and yt-dlp.",
+    )
+    parser.add_argument(
+        "-H",
+        "--header",
+        dest="headers",
+        action="append",
+        default=[],
+        help="Extra HTTP header in 'Key: Value' format (repeatable).",
     )
     parser.add_argument(
         "-q",
@@ -435,6 +450,12 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
     _log(console, "INFO", "bold cyan", f"Target folder: [bold]{escape(str(dest_dir))}[/bold]")
 
     try:
+        extra_headers = parse_http_headers(getattr(args, "headers", None))
+    except ValueError as exc:
+        console.print(f"[bold red]Invalid header:[/bold red] {escape(str(exc))}")
+        return 1
+
+    try:
         with console.status("[bold cyan]Starting browser...", spinner="dots") as status:
 
             def on_status(msg: str) -> None:
@@ -452,6 +473,8 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
                 cookies_file=getattr(args, "cookies", None),
                 user_data_dir=getattr(args, "user_data_dir", None),
                 proxy=getattr(args, "proxy", None),
+                user_agent=getattr(args, "user_agent", None),
+                extra_headers=extra_headers or None,
                 status_callback=on_status,
             )
     except Exception as exc:
@@ -590,6 +613,7 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
             convert_to=getattr(args, "convert", None),
             sequential=getattr(args, "sequential", False),
             proxy=getattr(args, "proxy", None),
+            extra_headers=extra_headers or None,
             delay_seconds=max(0.0, float(getattr(args, "delay", 0.0))),
             progress_callback=on_progress,
         )
@@ -799,6 +823,12 @@ async def scrape_bulk_urls(raw_urls: list[str], args: argparse.Namespace) -> int
                 )
 
         try:
+            extra_headers = parse_http_headers(getattr(args, "headers", None))
+        except ValueError as exc:
+            _log(console, "ERROR", "bold red", f"Invalid header: {escape(str(exc))}")
+            return 1
+
+        try:
             results = await run_bulk_queue(
                 valid_urls,
                 args.output,
@@ -818,6 +848,8 @@ async def scrape_bulk_urls(raw_urls: list[str], args: argparse.Namespace) -> int
                 cookies_file=getattr(args, "cookies", None),
                 user_data_dir=getattr(args, "user_data_dir", None),
                 proxy=getattr(args, "proxy", None),
+                user_agent=getattr(args, "user_agent", None),
+                extra_headers=extra_headers or None,
                 dry_run=getattr(args, "dry_run", False),
                 delay_seconds=max(0.0, float(getattr(args, "delay", 0.0))),
                 on_worker_start=on_worker_start,
@@ -1063,10 +1095,28 @@ def apply_interactive_setting(args: argparse.Namespace, key: str, raw_value: str
         args.skip_existing = _parse_bool(val_unquoted)
         return f"skip-existing = {'on' if args.skip_existing else 'off'}"
 
+    if opt == "user-agent":
+        if low in {"none", "null", "clear", "off", "-"}:
+            args.user_agent = None
+            return "user-agent = default"
+        args.user_agent = val_unquoted
+        return f"user-agent = {args.user_agent}"
+
+    if opt in {"header", "headers"}:
+        if low in {"none", "null", "clear", "off", "-"}:
+            args.headers = []
+            return "headers = none"
+        parsed = parse_http_headers([val_unquoted])
+        existing = parse_http_headers(getattr(args, "headers", None))
+        existing.update(parsed)
+        args.headers = [f"{k}: {v}" for k, v in existing.items()]
+        return f"headers = {len(args.headers)} set"
+
     raise ValueError(
         f"Unknown setting {key!r}. Available: media, workers, pages, scrolls, concurrency, "
         "timeout, min-bytes, min-width, min-height, formats, convert, cookies, "
-        "user-data-dir, output, headed, quiet, index, sequential, proxy, dry-run, delay, zip, skip-existing."
+        "user-data-dir, output, headed, quiet, index, sequential, proxy, dry-run, delay, "
+        "zip, skip-existing, user-agent, header."
     )
 
 
@@ -1190,6 +1240,9 @@ def _print_config(args: argparse.Namespace) -> None:
     table.add_row("delay", f"{getattr(args, 'delay', 0.0)}s", "set delay 1.5")
     table.add_row("zip", "on" if getattr(args, "zip_output", False) else "off", "set zip on | off")
     table.add_row("skip-existing", "on" if getattr(args, "skip_existing", False) else "off", "set skip-existing on | off")
+    table.add_row("user-agent", str(getattr(args, "user_agent", None) or "default"), "set user-agent Mozilla/5.0 ...")
+    hdrs = getattr(args, "headers", None) or []
+    table.add_row("headers", f"{len(hdrs)} set" if hdrs else "none", "set header X-Token: abc | none")
 
     console.print(table)
 

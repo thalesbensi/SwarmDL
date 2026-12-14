@@ -73,6 +73,7 @@ def _download_with_ytdlp_sync(
     user_agent: str,
     cookies_file: Path | None = None,
     proxy: str | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> list[Path]:
     """Download a video or HLS/DASH stream using yt-dlp and return newly created file paths."""
     import yt_dlp
@@ -91,6 +92,7 @@ def _download_with_ytdlp_sync(
         "http_headers": {
             "User-Agent": user_agent,
             "Referer": referer,
+            **(extra_headers or {}),
         },
         "restrictfilenames": True,
     }
@@ -126,6 +128,7 @@ async def download_media(
     convert_to: str | None = None,
     sequential: bool = False,
     proxy: str | None = None,
+    extra_headers: dict[str, str] | None = None,
     delay_seconds: float = 0.0,
     timeout_seconds: float = 30.0,
     progress_callback: Callable[[DownloadEvent], None] | None = None,
@@ -155,6 +158,7 @@ async def download_media(
         "User-Agent": user_agent,
         "Referer": referer,
         "Accept": "*/*",
+        **(extra_headers or {}),
     }
 
     async with httpx.AsyncClient(
@@ -398,6 +402,7 @@ async def download_media(
                         user_agent=user_agent,
                         cookies_file=cookies_file,
                         proxy=proxy,
+                        extra_headers=extra_headers,
                     )
                 if created:
                     total_created_size = sum(p.stat().st_size for p in created)

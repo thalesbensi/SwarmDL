@@ -51,6 +51,7 @@ from image_scraper.utils import (
     load_netscape_cookies,
     normalize_url,
     parse_allowed_formats,
+    parse_http_headers,
     parse_playwright_proxy,
     pick_best_srcset_url,
     url_to_folder_name,
@@ -370,6 +371,23 @@ class UtilsTests(unittest.TestCase):
             self.assertTrue((fa / "img1.png").is_file())
             self.assertFalse((fb / "img1_copy.png").is_file())
             self.assertTrue((fb / "unique.png").is_file())
+
+    def test_custom_headers_and_user_agent_parsing(self) -> None:
+        self.assertEqual(
+            parse_http_headers(["X-Api-Key: secret:123", "Accept-Language: en-US"]),
+            {"X-Api-Key": "secret:123", "Accept-Language": "en-US"},
+        )
+        with self.assertRaises(ValueError):
+            parse_http_headers(["MissingColonHeader"])
+
+        parser = build_parser()
+        args = parser.parse_args([])
+        apply_interactive_setting(args, "user-agent", "SwarmBot/1.0")
+        apply_interactive_setting(args, "header", "X-Test: ok")
+        self.assertEqual(args.user_agent, "SwarmBot/1.0")
+        self.assertEqual(args.headers, ["X-Test: ok"])
+        apply_interactive_setting(args, "headers", "none")
+        self.assertEqual(args.headers, [])
 
 
 class _MockGalleryHandler(BaseHTTPRequestHandler):
@@ -811,6 +829,63 @@ class EndToEndScraperTests(unittest.TestCase):
                 self.assertTrue(zip_path.is_file())
                 with zipfile.ZipFile(zip_path) as zf:
                     self.assertEqual(zf.namelist(), ["photo.png"])
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_custom_user_agent_and_headers_e2e(self) -> None:
+        class _HeaderGateHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+            def do_GET(self) -> None:  # noqa: N802
+                if self.headers.get("X-Api-Key") != "top-secret" or "SwarmCustomUA" not in self.headers.get(
+                    "User-Agent", ""
+                ):
+                    self._send(403, "text/plain", b"Forbidden")
+                    return
+                if self.path == "/gated":
+                    body = b'<!doctype html><html><body><img src="/gated.png" /></body></html>'
+                    self._send(200, "text/html", body)
+                elif self.path == "/gated.png":
+                    self._send(200, "image/png", PNG_1X1)
+                else:
+                    self._send(404, "text/plain", b"404")
+
+            def _send(self, code: int, ct: str, body: bytes) -> None:
+                self.send_response(code)
+                self.send_header("Content-Type", ct)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _HeaderGateHandler)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                gallerie_dir = Path(tmp) / "gallerie"
+                parser = build_parser()
+                args = parser.parse_args(
+                    [
+                        "--output",
+                        str(gallerie_dir),
+                        "--scrolls",
+                        "0",
+                        "--user-agent",
+                        "SwarmCustomUA/2.0",
+                        "-H",
+                        "X-Api-Key: top-secret",
+                    ]
+                )
+                url = f"http://127.0.0.1:{port}/gated"
+                rc = asyncio.run(scrape_single_url(url, args))
+                self.assertEqual(rc, 0)
+
+                saved = list((gallerie_dir / url_to_folder_name(url)).iterdir())
+                self.assertEqual(len(saved), 1)
+                self.assertEqual(saved[0].name, "gated.png")
         finally:
             server.shutdown()
             server.server_close()

@@ -173,6 +173,7 @@ async def _extract_with_context(
     max_pages: int = 1,
     page_delay_seconds: float = 0.0,
     cookies_file: Path | None = None,
+    extra_headers: dict[str, str] | None = None,
     close_context: bool = True,
     notify: Callable[[str], None],
 ) -> ExtractionResult:
@@ -200,6 +201,8 @@ async def _extract_with_context(
             pass
 
     page = await context.new_page()
+    if extra_headers:
+        await page.set_extra_http_headers(extra_headers)
     page.on("response", on_response)
 
     seen_images: set[str] = set()
@@ -368,12 +371,20 @@ async def _extract_with_browser(
     max_pages: int = 1,
     page_delay_seconds: float = 0.0,
     cookies_file: Path | None = None,
+    user_agent: str | None = None,
+    extra_headers: dict[str, str] | None = None,
     notify: Callable[[str], None],
 ) -> ExtractionResult:
-    context = await browser.new_context(
-        viewport={"width": 1440, "height": 900},
-        ignore_https_errors=True,
-    )
+    ctx_kwargs: dict[str, Any] = {
+        "viewport": {"width": 1440, "height": 900},
+        "ignore_https_errors": True,
+    }
+    if user_agent:
+        ctx_kwargs["user_agent"] = user_agent
+    if extra_headers:
+        ctx_kwargs["extra_http_headers"] = extra_headers
+
+    context = await browser.new_context(**ctx_kwargs)
     return await _extract_with_context(
         context,
         url,
@@ -383,6 +394,7 @@ async def _extract_with_browser(
         max_pages=max_pages,
         page_delay_seconds=page_delay_seconds,
         cookies_file=cookies_file,
+        extra_headers=extra_headers,
         close_context=True,
         notify=notify,
     )
@@ -402,6 +414,8 @@ async def extract_media_from_url(
     cookies_file: Path | None = None,
     user_data_dir: Path | None = None,
     proxy: str | None = None,
+    user_agent: str | None = None,
+    extra_headers: dict[str, str] | None = None,
     status_callback: Callable[[str], None] | None = None,
 ) -> ExtractionResult:
     """Render a page in Chromium, scroll to trigger lazy loading, and collect image & video URLs.
@@ -424,6 +438,7 @@ async def extract_media_from_url(
             max_pages=max_pages,
             page_delay_seconds=page_delay_seconds,
             cookies_file=cookies_file,
+            extra_headers=extra_headers,
             close_context=False,
             notify=notify,
         )
@@ -438,6 +453,8 @@ async def extract_media_from_url(
             max_pages=max_pages,
             page_delay_seconds=page_delay_seconds,
             cookies_file=cookies_file,
+            user_agent=user_agent,
+            extra_headers=extra_headers,
             notify=notify,
         )
 
@@ -445,13 +462,17 @@ async def extract_media_from_url(
         pw_proxy = parse_playwright_proxy(proxy) if proxy else None
         if user_data_dir is not None:
             notify(f"Launching Chromium with profile {user_data_dir}...")
-            ctx = await p.chromium.launch_persistent_context(
-                str(user_data_dir),
-                headless=not headed,
-                viewport={"width": 1440, "height": 900},
-                ignore_https_errors=True,
-                proxy=pw_proxy,  # type: ignore[arg-type]
-            )
+            launch_kwargs: dict[str, Any] = {
+                "headless": not headed,
+                "viewport": {"width": 1440, "height": 900},
+                "ignore_https_errors": True,
+                "proxy": pw_proxy,
+            }
+            if user_agent:
+                launch_kwargs["user_agent"] = user_agent
+            if extra_headers:
+                launch_kwargs["extra_http_headers"] = extra_headers
+            ctx = await p.chromium.launch_persistent_context(str(user_data_dir), **launch_kwargs)
             return await _extract_with_context(
                 ctx,
                 url,
@@ -461,6 +482,7 @@ async def extract_media_from_url(
                 max_pages=max_pages,
                 page_delay_seconds=page_delay_seconds,
                 cookies_file=cookies_file,
+                extra_headers=extra_headers,
                 close_context=True,
                 notify=notify,
             )
@@ -477,6 +499,8 @@ async def extract_media_from_url(
                 max_pages=max_pages,
                 page_delay_seconds=page_delay_seconds,
                 cookies_file=cookies_file,
+                user_agent=user_agent,
+                extra_headers=extra_headers,
                 notify=notify,
             )
         finally:

@@ -535,3 +535,20 @@ def zip_folder(folder: Path) -> Path:
             if item.is_file():
                 zf.write(item, arcname=item.relative_to(folder))
     return zip_path
+
+
+def parse_http_headers(raw_headers: list[str] | None) -> dict[str, str]:
+    """Parse a list of 'Key: Value' strings into a dictionary of HTTP headers."""
+    parsed: dict[str, str] = {}
+    if not raw_headers:
+        return parsed
+    for entry in raw_headers:
+        if ":" not in entry:
+            raise ValueError(f"Invalid header {entry!r}. Expected 'Key: Value'.")
+        key, value = entry.split(":", 1)
+        key = key.strip()
+        value = value.strip()
+        if not key:
+            raise ValueError(f"Header name cannot be empty in {entry!r}.")
+        parsed[key] = value
+    return parsed

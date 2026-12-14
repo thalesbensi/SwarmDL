@@ -146,6 +146,8 @@ async def run_bulk_queue(
     cookies_file: Path | None = None,
     user_data_dir: Path | None = None,
     proxy: str | None = None,
+    user_agent: str | None = None,
+    extra_headers: dict[str, str] | None = None,
     dry_run: bool = False,
     delay_seconds: float = 0.0,
     on_worker_start: Callable[[int, int, str], None] | None = None,
@@ -170,12 +172,19 @@ async def run_bulk_queue(
         shared_browser = None
         shared_persistent_ctx = None
         if user_data_dir is not None:
+            launch_kwargs: dict[str, object] = {
+                "headless": not headed,
+                "viewport": {"width": 1440, "height": 900},
+                "ignore_https_errors": True,
+                "proxy": pw_proxy,
+            }
+            if user_agent:
+                launch_kwargs["user_agent"] = user_agent
+            if extra_headers:
+                launch_kwargs["extra_http_headers"] = extra_headers
             shared_persistent_ctx = await p.chromium.launch_persistent_context(
                 str(user_data_dir),
-                headless=not headed,
-                viewport={"width": 1440, "height": 900},
-                ignore_https_errors=True,
-                proxy=pw_proxy,  # type: ignore[arg-type]
+                **launch_kwargs,  # type: ignore[arg-type]
             )
         else:
             shared_browser = await p.chromium.launch(headless=not headed, proxy=pw_proxy)  # type: ignore[arg-type]
@@ -209,6 +218,8 @@ async def run_bulk_queue(
                             browser=shared_browser,
                             persistent_context=shared_persistent_ctx,
                             cookies_file=cookies_file,
+                            user_agent=user_agent,
+                            extra_headers=extra_headers,
                             status_callback=(
                                 (lambda msg, _wid=worker_id, _u=url: on_worker_status(_wid, _u, msg))
                                 if on_worker_status
@@ -266,6 +277,7 @@ async def run_bulk_queue(
                                     convert_to=convert_to,
                                     sequential=sequential,
                                     proxy=proxy,
+                                    extra_headers=extra_headers,
                                     delay_seconds=max(0.0, delay_seconds),
                                     progress_callback=(
                                         (lambda ev, _wid=worker_id, _u=extraction.page_url: on_job_progress(_wid, _u, ev))
