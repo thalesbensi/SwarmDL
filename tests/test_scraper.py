@@ -902,7 +902,10 @@ class EndToEndScraperTests(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 gallerie_dir = Path(tmp) / "gallerie"
-                web_server = create_web_server(gallerie_dir, host="127.0.0.1", port=0)
+                cfg_path = Path(tmp) / "web_presets.json"
+                web_server = create_web_server(
+                    gallerie_dir, host="127.0.0.1", port=0, config_path=cfg_path
+                )
                 web_port = web_server.server_address[1]
                 threading.Thread(target=web_server.serve_forever, daemon=True).start()
                 base_url = f"http://127.0.0.1:{web_port}"
@@ -917,6 +920,10 @@ class EndToEndScraperTests(unittest.TestCase):
                         self.assertIn("urls-file", r_home.text)
                         self.assertIn("dir-sidebar", r_home.text)
                         self.assertIn("g-folder", r_home.text)
+                        self.assertIn("preset-select", r_home.text)
+                        self.assertIn("g-sort", r_home.text)
+                        self.assertIn("g-size", r_home.text)
+                        self.assertIn("stepLb", r_home.text)
 
                         # 2. Trigger scrape via API
                         target_url = f"http://127.0.0.1:{gallery_port}/gallery-b"
@@ -955,6 +962,38 @@ class EndToEndScraperTests(unittest.TestCase):
                         r_zip = client.post(f"{base_url}/api/zip", json={"folder": folder_name})
                         self.assertEqual(r_zip.status_code, 200)
                         self.assertEqual(r_zip.json()["zip_name"], f"{folder_name}.zip")
+
+                        # 7. Presets save, load, and delete via API
+                        r_psave = client.post(
+                            f"{base_url}/api/presets",
+                            json={"action": "save", "name": "hd", "settings": {"min_width": 1920, "convert": "jpg"}},
+                        )
+                        self.assertEqual(r_psave.status_code, 200)
+                        r_plist = client.get(f"{base_url}/api/presets").json()
+                        self.assertEqual(r_plist["presets"]["hd"]["min_width"], 1920)
+                        r_pdel = client.post(
+                            f"{base_url}/api/presets",
+                            json={"action": "delete", "name": "hd"},
+                        )
+                        self.assertTrue(r_pdel.json()["deleted"])
+
+                        # 8. Delete single file & delete folder via API (and reject path traversal)
+                        r_del_bad = client.post(f"{base_url}/api/delete", json={"folder": "../outside"})
+                        self.assertEqual(r_del_bad.status_code, 403)
+
+                        r_del_file = client.post(
+                            f"{base_url}/api/delete",
+                            json={"folder": folder_name, "file": "photo.png"},
+                        )
+                        self.assertEqual(r_del_file.status_code, 200)
+                        self.assertFalse((gallerie_dir / folder_name / "photo.png").exists())
+
+                        r_del_folder = client.post(
+                            f"{base_url}/api/delete",
+                            json={"folder": folder_name},
+                        )
+                        self.assertEqual(r_del_folder.status_code, 200)
+                        self.assertFalse((gallerie_dir / folder_name).exists())
                 finally:
                     web_server.shutdown()
                     web_server.server_close()

@@ -5,6 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import mimetypes
+import os
+import shutil
+import subprocess
+import sys
 import threading
 import uuid
 import webbrowser
@@ -15,6 +19,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+from .config_store import (
+    DEFAULT_CONFIG_PATH,
+    delete_preset as store_delete_preset,
+    list_presets as store_list_presets,
+    load_preset as store_load_preset,
+)
 from .downloader import DownloadEvent
 from .gallery_index import (
     build_gallery_index,
@@ -258,6 +268,35 @@ class WebJobManager:
         return state, invalid_entries
 
 
+def _open_folder_in_os(target: Path) -> None:
+    resolved = target.resolve()
+    if sys.platform == "win32":
+        os.startfile(str(resolved))  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(resolved)])
+    else:
+        subprocess.Popen(["xdg-open", str(resolved)])
+
+
+def _save_raw_preset(name: str, settings: dict[str, Any], config_path: Path = DEFAULT_CONFIG_PATH) -> None:
+    cleaned = name.strip().lower()
+    if not cleaned:
+        raise ValueError("Preset name cannot be empty.")
+    data: dict[str, Any] = {"defaults": {}, "presets": {}}
+    if config_path.is_file():
+        try:
+            loaded = json.loads(config_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
+                data.setdefault("defaults", {})
+                data.setdefault("presets", {})
+        except Exception:
+            pass
+    data["presets"][cleaned] = settings
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
 def _list_gallery_payload(base_dir: Path) -> dict[str, Any]:
     stats_rows = collect_gallery_stats(base_dir)
     folders: list[dict[str, Any]] = []
@@ -291,6 +330,7 @@ def _list_gallery_payload(base_dir: Path) -> dict[str, Any]:
                 "videos": vids,
                 "bytes": sz,
                 "has_zip": bool(row["has_zip"]),
+                "mtime": subdir.stat().st_mtime if subdir.is_dir() else 0,
                 "files": files,
             }
         )
@@ -325,6 +365,8 @@ DASHBOARD_HTML = r"""<!doctype html>
       --yellow: #fbbf24;
       --red: #f87171;
       --magenta: #c084fc;
+      --thumb-min: 185px;
+      --thumb-h: 165px;
     }
     * { box-sizing: border-box; }
     body {
@@ -413,6 +455,11 @@ DASHBOARD_HTML = r"""<!doctype html>
       font-family: ui-monospace, Consolas, monospace;
       font-size: 0.9rem;
       resize: vertical;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    textarea.drag-over {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25);
     }
     .opts-grid {
       display: grid;
@@ -458,6 +505,20 @@ DASHBOARD_HTML = r"""<!doctype html>
       background: var(--surface-2);
       color: var(--text);
       border: 1px solid var(--border);
+    }
+    .btn.danger {
+      background: transparent;
+      color: var(--red);
+      border: 1px solid rgba(248, 113, 113, 0.45);
+    }
+    .btn.danger:hover {
+      background: rgba(248, 113, 113, 0.12);
+    }
+    .folder-actions {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
     }
     .progress-wrap {
       background: var(--bg);
@@ -591,10 +652,11 @@ DASHBOARD_HTML = r"""<!doctype html>
     .folder-meta { color: var(--muted); font-size: 0.8rem; margin-top: 2px; }
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(var(--thumb-min), 1fr));
       gap: 10px;
     }
     .media-card {
+      position: relative;
       background: var(--bg);
       border: 1px solid var(--border);
       border-radius: 8px;
@@ -602,11 +664,28 @@ DASHBOARD_HTML = r"""<!doctype html>
     }
     .media-card img, .media-card video {
       width: 100%;
-      height: 165px;
+      height: var(--thumb-h);
       object-fit: cover;
       display: block;
       background: #000;
     }
+    .card-del {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      background: rgba(11, 14, 20, 0.8);
+      color: var(--red);
+      border: 1px solid rgba(248, 113, 113, 0.5);
+      border-radius: 6px;
+      width: 24px;
+      height: 24px;
+      font-size: 0.9rem;
+      line-height: 1;
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s ease;
+    }
+    .media-card:hover .card-del { opacity: 1; }
     .media-card img { cursor: zoom-in; }
     .caption {
       padding: 5px 8px;
@@ -627,10 +706,39 @@ DASHBOARD_HTML = r"""<!doctype html>
       justify-content: center;
       flex-direction: column;
       padding: 20px;
-      cursor: zoom-out;
     }
     #lightbox.open { display: flex; }
-    #lightbox img { max-width: 95vw; max-height: 85vh; border-radius: 8px; }
+    .lb-stage {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      max-width: 96vw;
+    }
+    #lightbox img { max-width: 84vw; max-height: 82vh; border-radius: 8px; }
+    .lb-nav {
+      background: rgba(27, 34, 48, 0.85);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      width: 44px;
+      height: 44px;
+      font-size: 1.4rem;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .lb-nav:hover { border-color: var(--accent); color: var(--accent); }
+    .lb-close {
+      position: fixed;
+      top: 16px;
+      right: 20px;
+      background: rgba(27, 34, 48, 0.85);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      cursor: pointer;
+    }
     #lb-cap { color: var(--muted); margin-top: 10px; font-size: 0.9rem; }
   </style>
 </head>
@@ -650,15 +758,20 @@ DASHBOARD_HTML = r"""<!doctype html>
     <div id="view-scrape">
       <div class="panel">
         <div class="panel-head">
-          <h2>URLs to Scrape (one or more per line)</h2>
+          <h2>URLs to Scrape (one or more per line, or drop a .txt file)</h2>
           <div class="file-attach-row">
+            <select id="preset-select" onchange="applySelectedPreset()" title="Load saved preset">
+              <option value="">Presets...</option>
+            </select>
+            <button type="button" class="btn secondary" style="padding:6px 10px;font-size:0.82rem;" onclick="saveCurrentPreset()">Save Preset</button>
+            <button type="button" class="btn secondary" style="padding:6px 10px;font-size:0.82rem;" onclick="deleteSelectedPreset()">Del Preset</button>
             <input type="file" id="urls-file" accept=".txt,.csv,text/plain" class="hidden" onchange="handleUrlsFile(event)" />
             <button type="button" class="btn secondary" style="padding:6px 12px;font-size:0.82rem;" onclick="document.getElementById('urls-file').click()">Attach URLs File (.txt)</button>
             <button type="button" class="btn secondary" style="padding:6px 10px;font-size:0.82rem;" onclick="clearUrls()">Clear</button>
             <span id="file-badge" style="color: var(--muted); font-size: 0.8rem;"></span>
           </div>
         </div>
-        <textarea id="urls" placeholder="https://example.com/gallery&#10;https://another-site.com/photos"></textarea>
+        <textarea id="urls" placeholder="https://example.com/gallery&#10;https://another-site.com/photos&#10;(or drag &amp; drop a .txt file here)"></textarea>
         <div class="opts-grid">
           <label class="field">Media
             <select id="opt-media">
@@ -733,6 +846,17 @@ DASHBOARD_HTML = r"""<!doctype html>
           <select id="g-folder" onchange="selectFolder(this.value)" title="Select directory">
             <option value="__all__">All Folders</option>
           </select>
+          <select id="g-sort" onchange="renderDirectoryControls(); renderGallery();" title="Sort folders">
+            <option value="newest">Sort: Newest</option>
+            <option value="name">Sort: Name A–Z</option>
+            <option value="size">Sort: Largest</option>
+            <option value="count">Sort: Most Media</option>
+          </select>
+          <select id="g-size" onchange="setThumbSize(this.value)" title="Thumbnail size">
+            <option value="compact">Size: Compact</option>
+            <option value="medium" selected>Size: Medium</option>
+            <option value="large">Size: Large</option>
+          </select>
           <input id="g-search" type="search" placeholder="Filter folders or files..." oninput="renderGallery()" />
           <select id="g-kind" onchange="renderGallery()">
             <option value="all">All Media</option>
@@ -753,8 +877,13 @@ DASHBOARD_HTML = r"""<!doctype html>
     </div>
   </div>
 
-  <div id="lightbox" onclick="this.classList.remove('open')">
-    <img id="lb-img" src="" alt="" />
+  <div id="lightbox" onclick="if (event.target.id === 'lightbox') closeLb()">
+    <button type="button" class="lb-close" onclick="closeLb()">Close (Esc)</button>
+    <div class="lb-stage">
+      <button type="button" class="lb-nav" onclick="stepLb(-1)" title="Previous (Left Arrow)">&#8249;</button>
+      <img id="lb-img" src="" alt="" />
+      <button type="button" class="lb-nav" onclick="stepLb(1)" title="Next (Right Arrow)">&#8250;</button>
+    </div>
     <div id="lb-cap"></div>
   </div>
 
@@ -764,6 +893,9 @@ DASHBOARD_HTML = r"""<!doctype html>
     let pollTimer = null;
     let galleryData = null;
     let selectedFolder = "__all__";
+    let presetsCache = {};
+    let lightboxItems = [];
+    let lightboxIdx = 0;
 
     function fmtBytes(b) {
       if (b < 1024) return b + " B";
@@ -777,8 +909,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       input.disabled = isAuto;
     }
 
-    async function handleUrlsFile(event) {
-      const file = event.target.files && event.target.files[0];
+    async function loadFileIntoTextarea(file) {
       if (!file) return;
       const text = await file.text();
       const ta = document.getElementById("urls");
@@ -786,12 +917,108 @@ DASHBOARD_HTML = r"""<!doctype html>
       ta.value = existing ? `${existing}\n${text.trim()}` : text.trim();
       const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith("#"));
       document.getElementById("file-badge").textContent = `Loaded ${lines.length} line(s) from ${file.name}`;
+    }
+
+    async function handleUrlsFile(event) {
+      const file = event.target.files && event.target.files[0];
+      await loadFileIntoTextarea(file);
       event.target.value = "";
     }
 
     function clearUrls() {
       document.getElementById("urls").value = "";
       document.getElementById("file-badge").textContent = "";
+    }
+
+    function collectFormSettings() {
+      const scrollsAuto = document.getElementById("opt-scrolls-auto").checked;
+      return {
+        media: document.getElementById("opt-media").value,
+        workers: Number(document.getElementById("opt-workers").value || 3),
+        pages: Number(document.getElementById("opt-pages").value || 1),
+        scrolls: scrollsAuto ? "auto" : Number(document.getElementById("opt-scrolls").value || 0),
+        convert: document.getElementById("opt-convert").value || null,
+        min_width: Number(document.getElementById("opt-min-width").value || 0),
+        min_height: Number(document.getElementById("opt-min-height").value || 0),
+        formats: document.getElementById("opt-formats").value || "",
+        delay: Number(document.getElementById("opt-delay").value || 0),
+        proxy: document.getElementById("opt-proxy").value || null,
+        sequential: document.getElementById("opt-sequential").checked,
+        zip_output: document.getElementById("opt-zip").checked,
+        skip_existing: document.getElementById("opt-skip").checked,
+        dry_run: document.getElementById("opt-dry").checked,
+      };
+    }
+
+    function applyFormSettings(s) {
+      if (!s) return;
+      if (s.media) document.getElementById("opt-media").value = s.media;
+      if (s.workers != null) document.getElementById("opt-workers").value = s.workers;
+      if (s.pages != null) document.getElementById("opt-pages").value = s.pages;
+      if (String(s.scrolls).toLowerCase() === "auto") {
+        document.getElementById("opt-scrolls-auto").checked = true;
+      } else if (s.scrolls != null) {
+        document.getElementById("opt-scrolls-auto").checked = false;
+        document.getElementById("opt-scrolls").value = s.scrolls;
+      }
+      toggleAutoScroll();
+      document.getElementById("opt-convert").value = s.convert || "";
+      if (s.min_width != null) document.getElementById("opt-min-width").value = s.min_width;
+      if (s.min_height != null) document.getElementById("opt-min-height").value = s.min_height;
+      document.getElementById("opt-formats").value = s.formats || "";
+      if (s.delay != null) document.getElementById("opt-delay").value = s.delay;
+      document.getElementById("opt-proxy").value = s.proxy || "";
+      document.getElementById("opt-sequential").checked = Boolean(s.sequential);
+      document.getElementById("opt-zip").checked = Boolean(s.zip_output);
+      document.getElementById("opt-skip").checked = Boolean(s.skip_existing);
+      document.getElementById("opt-dry").checked = Boolean(s.dry_run);
+    }
+
+    async function loadPresets() {
+      const res = await fetch("/api/presets");
+      const data = await res.json();
+      presetsCache = data.presets || {};
+      const sel = document.getElementById("preset-select");
+      const current = sel.value;
+      sel.innerHTML = `<option value="">Presets...</option>` +
+        Object.keys(presetsCache).sort().map(n =>
+          `<option value="${escapeAttr(n)}">${escapeHtml(n)}</option>`
+        ).join("");
+      if (current && presetsCache[current]) sel.value = current;
+    }
+
+    function applySelectedPreset() {
+      const name = document.getElementById("preset-select").value;
+      if (name && presetsCache[name]) {
+        applyFormSettings(presetsCache[name]);
+        document.getElementById("file-badge").textContent = `Loaded preset "${name}"`;
+      }
+    }
+
+    async function saveCurrentPreset() {
+      const name = prompt("Preset name (e.g. wallpapers, videos):");
+      if (!name || !name.trim()) return;
+      await fetch("/api/presets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "save", name: name.trim(), settings: collectFormSettings() }),
+      });
+      await loadPresets();
+      document.getElementById("preset-select").value = name.trim().toLowerCase();
+      document.getElementById("file-badge").textContent = `Saved preset "${name.trim().toLowerCase()}"`;
+    }
+
+    async function deleteSelectedPreset() {
+      const name = document.getElementById("preset-select").value;
+      if (!name) return;
+      if (!confirm(`Delete preset "${name}"?`)) return;
+      await fetch("/api/presets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "delete", name }),
+      });
+      await loadPresets();
+      document.getElementById("file-badge").textContent = `Deleted preset "${name}"`;
     }
 
     function switchTab(name) {
@@ -897,11 +1124,42 @@ DASHBOARD_HTML = r"""<!doctype html>
       renderGallery();
     }
 
+    function getSortedFolders() {
+      if (!galleryData) return [];
+      const sortMode = document.getElementById("g-sort").value || "newest";
+      const list = [...galleryData.folders];
+      if (sortMode === "name") {
+        list.sort((a, b) => a.name.localeCompare(b.name));
+      } else if (sortMode === "size") {
+        list.sort((a, b) => (b.bytes || 0) - (a.bytes || 0));
+      } else if (sortMode === "count") {
+        list.sort((a, b) => (b.images + b.videos) - (a.images + a.videos));
+      } else {
+        list.sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
+      }
+      return list;
+    }
+
+    function setThumbSize(mode) {
+      const root = document.documentElement;
+      if (mode === "compact") {
+        root.style.setProperty("--thumb-min", "130px");
+        root.style.setProperty("--thumb-h", "115px");
+      } else if (mode === "large") {
+        root.style.setProperty("--thumb-min", "270px");
+        root.style.setProperty("--thumb-h", "240px");
+      } else {
+        root.style.setProperty("--thumb-min", "185px");
+        root.style.setProperty("--thumb-h", "165px");
+      }
+    }
+
     function renderDirectoryControls() {
       if (!galleryData) return;
+      const sortedFolders = getSortedFolders();
       const sel = document.getElementById("g-folder");
       sel.innerHTML = `<option value="__all__">All Folders (${galleryData.total_folders})</option>` +
-        galleryData.folders.map(f =>
+        sortedFolders.map(f =>
           `<option value="${escapeAttr(f.name)}">${escapeHtml(f.name)} (${f.images + f.videos})</option>`
         ).join("");
       sel.value = selectedFolder;
@@ -912,7 +1170,7 @@ DASHBOARD_HTML = r"""<!doctype html>
           <span class="dir-item-name">&#128193; All Folders</span>
           <span class="dir-item-meta">${galleryData.total_folders} dir · ${galleryData.total_images} img · ${galleryData.total_videos} vid</span>
         </button>`;
-      const folderBtns = galleryData.folders.map(f => `
+      const folderBtns = sortedFolders.map(f => `
         <button type="button" class="dir-item ${selectedFolder === f.name ? 'active' : ''}" title="${escapeAttr(f.name)}" onclick="selectFolder('${escapeAttr(f.name)}')">
           <span class="dir-item-name">&#128194; ${escapeHtml(f.name)}</span>
           <span class="dir-item-meta">${f.images} img · ${f.videos} vid · ${fmtBytes(f.bytes)}</span>
@@ -926,8 +1184,9 @@ DASHBOARD_HTML = r"""<!doctype html>
       const kind = document.getElementById("g-kind").value;
       const root = document.getElementById("gallery-list");
       root.innerHTML = "";
+      lightboxItems = [];
 
-      for (const f of galleryData.folders) {
+      for (const f of getSortedFolders()) {
         if (selectedFolder !== "__all__" && f.name !== selectedFolder) continue;
         const folderMatch = !q || f.name.toLowerCase().includes(q) || (f.source_url || "").toLowerCase().includes(q);
         const visibleFiles = f.files.filter(file => {
@@ -949,15 +1208,24 @@ DASHBOARD_HTML = r"""<!doctype html>
               <h3>${escapeHtml(f.name)}</h3>
               <div class="folder-meta">${f.images} img · ${f.videos} vid · ${fmtBytes(f.bytes)} ${f.source_url ? '· ' + escapeHtml(f.source_url) : ''}</div>
             </div>
-            <div>${zipBtn}</div>
+            <div class="folder-actions">
+              <button class="btn secondary" style="font-size:0.8rem;padding:5px 10px;" onclick="openFolderInExplorer('${escapeAttr(f.name)}')">Open Folder</button>
+              ${zipBtn}
+              <button class="btn danger" style="font-size:0.8rem;padding:5px 10px;" onclick="deleteFolder('${escapeAttr(f.name)}')">Delete</button>
+            </div>
           </div>
           <div class="grid">
             ${visibleFiles.map(file => {
               const src = `/media/${encodeURIComponent(f.name)}/${encodeURIComponent(file.name)}`;
-              const mediaEl = file.kind === "video"
-                ? `<video src="${src}" controls preload="metadata"></video>`
-                : `<img src="${src}" alt="${escapeAttr(file.name)}" loading="lazy" onclick="openLb('${src}', '${escapeAttr(file.name)}')" />`;
-              return `<div class="media-card">${mediaEl}<div class="caption" title="${escapeAttr(file.name)}">${escapeHtml(file.name)}</div></div>`;
+              let mediaEl;
+              if (file.kind === "video") {
+                mediaEl = `<video src="${src}" controls preload="metadata"></video>`;
+              } else {
+                const lbIndex = lightboxItems.length;
+                lightboxItems.push({ src, caption: `${f.name} / ${file.name}` });
+                mediaEl = `<img src="${src}" alt="${escapeAttr(file.name)}" loading="lazy" onclick="openLb(${lbIndex})" />`;
+              }
+              return `<div class="media-card"><button type="button" class="card-del" title="Delete file" onclick="deleteFile('${escapeAttr(f.name)}', '${escapeAttr(file.name)}')">&times;</button>${mediaEl}<div class="caption" title="${escapeAttr(file.name)}">${escapeHtml(file.name)}</div></div>`;
             }).join("")}
           </div>
         `;
@@ -967,6 +1235,35 @@ DASHBOARD_HTML = r"""<!doctype html>
       if (!root.children.length) {
         root.innerHTML = `<div class="panel" style="text-align:center;color:var(--muted);">No matching media found.</div>`;
       }
+    }
+
+    async function openFolderInExplorer(folder) {
+      await fetch("/api/open-folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folder }),
+      });
+    }
+
+    async function deleteFile(folder, file) {
+      if (!confirm(`Delete "${file}" from "${folder}"?`)) return;
+      await fetch("/api/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folder, file }),
+      });
+      loadGallery();
+    }
+
+    async function deleteFolder(folder) {
+      if (!confirm(`Delete entire folder "${folder}" and all its files?`)) return;
+      await fetch("/api/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folder }),
+      });
+      if (selectedFolder === folder) selectedFolder = "__all__";
+      loadGallery();
     }
 
     async function createZip(folder) {
@@ -989,11 +1286,47 @@ DASHBOARD_HTML = r"""<!doctype html>
       loadGallery();
     }
 
-    function openLb(src, cap) {
-      document.getElementById("lb-img").src = src;
-      document.getElementById("lb-cap").textContent = cap;
+    function openLb(idx) {
+      if (!lightboxItems.length) return;
+      lightboxIdx = ((idx % lightboxItems.length) + lightboxItems.length) % lightboxItems.length;
+      const item = lightboxItems[lightboxIdx];
+      document.getElementById("lb-img").src = item.src;
+      document.getElementById("lb-cap").textContent = `${lightboxIdx + 1} / ${lightboxItems.length} — ${item.caption}`;
       document.getElementById("lightbox").classList.add("open");
     }
+
+    function stepLb(delta) {
+      if (!lightboxItems.length) return;
+      openLb(lightboxIdx + delta);
+    }
+
+    function closeLb() {
+      document.getElementById("lightbox").classList.remove("open");
+    }
+
+    document.addEventListener("keydown", e => {
+      const lb = document.getElementById("lightbox");
+      if (!lb.classList.contains("open")) return;
+      if (e.key === "Escape") closeLb();
+      else if (e.key === "ArrowLeft") stepLb(-1);
+      else if (e.key === "ArrowRight") stepLb(1);
+    });
+
+    // Drag-and-drop .txt file support on the URLs textarea
+    const urlsArea = document.getElementById("urls");
+    urlsArea.addEventListener("dragover", e => {
+      e.preventDefault();
+      urlsArea.classList.add("drag-over");
+    });
+    urlsArea.addEventListener("dragleave", () => urlsArea.classList.remove("drag-over"));
+    urlsArea.addEventListener("drop", async e => {
+      e.preventDefault();
+      urlsArea.classList.remove("drag-over");
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) await loadFileIntoTextarea(file);
+    });
+
+    loadPresets();
 
     function escapeHtml(s) {
       return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -1012,6 +1345,7 @@ def create_web_server(
     *,
     host: str = "127.0.0.1",
     port: int = 8765,
+    config_path: Path = DEFAULT_CONFIG_PATH,
 ) -> ThreadingHTTPServer:
     """Create a ThreadingHTTPServer serving the SwarmDL local Web UI and JSON API."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -1053,6 +1387,12 @@ def create_web_server(
 
             if path == "/api/gallery":
                 self._send_json(HTTPStatus.OK, _list_gallery_payload(output_dir))
+                return
+
+            if path == "/api/presets":
+                names = store_list_presets(config_path)
+                presets = {name: store_load_preset(name, config_path) for name in names}
+                self._send_json(HTTPStatus.OK, {"presets": presets})
                 return
 
             if path.startswith("/api/jobs/"):
@@ -1133,6 +1473,83 @@ def create_web_server(
                     HTTPStatus.OK,
                     {"removed": len(dups), "bytes_reclaimed": reclaimed, "dry_run": dry_run},
                 )
+                return
+
+            if path == "/api/open-folder":
+                folder_name = str(body.get("folder", "")).strip()
+                target = (base_resolved / folder_name).resolve() if folder_name else base_resolved
+                if not target.is_relative_to(base_resolved) or not target.is_dir():
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Folder not found"})
+                    return
+                try:
+                    _open_folder_in_os(target)
+                    self._send_json(HTTPStatus.OK, {"opened": str(target)})
+                except Exception as exc:
+                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+                return
+
+            if path == "/api/delete":
+                folder_name = str(body.get("folder", "")).strip()
+                file_name = str(body.get("file", "") or "").strip()
+                if not folder_name:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Missing folder"})
+                    return
+                folder_target = (base_resolved / folder_name).resolve()
+                if not folder_target.is_relative_to(base_resolved) or folder_target == base_resolved:
+                    self._send_json(HTTPStatus.FORBIDDEN, {"error": "Invalid folder path"})
+                    return
+
+                if file_name:
+                    file_target = (folder_target / file_name).resolve()
+                    if not file_target.is_relative_to(folder_target) or not file_target.is_file():
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "File not found"})
+                        return
+                    file_target.unlink()
+                    if (output_dir / "index.html").is_file():
+                        build_gallery_index(output_dir)
+                    self._send_json(HTTPStatus.OK, {"deleted": "file", "folder": folder_name, "file": file_name})
+                    return
+
+                if not folder_target.is_dir():
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Folder not found"})
+                    return
+                shutil.rmtree(folder_target)
+                zip_sibling = base_resolved / f"{folder_name}.zip"
+                if zip_sibling.is_file():
+                    zip_sibling.unlink(missing_ok=True)
+                manifest_path = output_dir / "manifest.json"
+                if manifest_path.is_file():
+                    try:
+                        mdata = json.loads(manifest_path.read_text(encoding="utf-8"))
+                        if isinstance(mdata, dict) and folder_name in mdata:
+                            del mdata[folder_name]
+                            manifest_path.write_text(json.dumps(mdata, indent=2, ensure_ascii=False), encoding="utf-8")
+                    except Exception:
+                        pass
+                if (output_dir / "index.html").is_file():
+                    build_gallery_index(output_dir)
+                self._send_json(HTTPStatus.OK, {"deleted": "folder", "folder": folder_name})
+                return
+
+            if path == "/api/presets":
+                action = str(body.get("action", "save")).strip().lower()
+                name = str(body.get("name", "")).strip()
+                if not name:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Preset name required"})
+                    return
+                if action == "delete":
+                    deleted = store_delete_preset(name, config_path)
+                    self._send_json(HTTPStatus.OK, {"deleted": deleted, "name": name.lower()})
+                    return
+                settings = body.get("settings")
+                if not isinstance(settings, dict):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Missing settings object"})
+                    return
+                try:
+                    _save_raw_preset(name, settings, config_path)
+                    self._send_json(HTTPStatus.OK, {"saved": True, "name": name.lower()})
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
 
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
