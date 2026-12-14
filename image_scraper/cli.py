@@ -186,6 +186,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Automatically convert downloaded raster images to jpg, png, or webp.",
     )
     parser.add_argument(
+        "--sequential",
+        action="store_true",
+        help="Rename downloaded files sequentially (001.jpg, 002.png, ...) instead of original names.",
+    )
+    parser.add_argument(
         "--timeout",
         type=int,
         default=30,
@@ -483,6 +488,7 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
             min_height=max(0, getattr(args, "min_height", 0)),
             allowed_formats=parse_allowed_formats(getattr(args, "formats", "")),
             convert_to=getattr(args, "convert", None),
+            sequential=getattr(args, "sequential", False),
             progress_callback=on_progress,
         )
 
@@ -667,6 +673,7 @@ async def scrape_bulk_urls(raw_urls: list[str], args: argparse.Namespace) -> int
                 min_height=max(0, getattr(args, "min_height", 0)),
                 allowed_formats=parse_allowed_formats(getattr(args, "formats", "")),
                 convert_to=getattr(args, "convert", None),
+                sequential=getattr(args, "sequential", False),
                 timeout_ms=max(5, args.timeout) * 1000,
                 headed=args.headed,
                 cookies_file=getattr(args, "cookies", None),
@@ -871,10 +878,14 @@ def apply_interactive_setting(args: argparse.Namespace, key: str, raw_value: str
         args.no_index = not enabled
         return f"index = {'on' if enabled else 'off'}"
 
+    if opt == "sequential":
+        args.sequential = _parse_bool(val_unquoted)
+        return f"sequential = {'on' if args.sequential else 'off'}"
+
     raise ValueError(
         f"Unknown setting {key!r}. Available: media, workers, pages, scrolls, concurrency, "
         "timeout, min-bytes, min-width, min-height, formats, convert, cookies, "
-        "user-data-dir, output, headed, quiet, index."
+        "user-data-dir, output, headed, quiet, index, sequential."
     )
 
 
@@ -900,6 +911,7 @@ def _print_config(args: argparse.Namespace) -> None:
     table.add_row("headed", "on" if args.headed else "off", "set headed on | off")
     table.add_row("quiet", "on" if args.quiet else "off", "set quiet on | off")
     table.add_row("index", "off" if getattr(args, "no_index", False) else "on", "set index on | off")
+    table.add_row("sequential", "on" if getattr(args, "sequential", False) else "off", "set sequential on | off")
 
     console.print(table)
 

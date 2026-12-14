@@ -121,6 +121,7 @@ async def download_media(
     min_height: int = 0,
     allowed_formats: set[str] | None = None,
     convert_to: str | None = None,
+    sequential: bool = False,
     timeout_seconds: float = 30.0,
     progress_callback: Callable[[DownloadEvent], None] | None = None,
 ) -> DownloadSummary:
@@ -143,6 +144,7 @@ async def download_media(
     hash_lock = asyncio.Lock()
     semaphore = asyncio.Semaphore(max(1, concurrency))
     completed = 0
+    seq_counter = 0
 
     headers = {
         "User-Agent": user_agent,
@@ -164,6 +166,7 @@ async def download_media(
             data: bytes,
             ext: str,
         ) -> tuple[str, str | None, int | None, str | None]:
+            nonlocal seq_counter
             size_bytes = len(data)
             if allowed_formats and ext.lower() not in allowed_formats:
                 summary.skipped_filtered += 1
@@ -196,7 +199,14 @@ async def download_media(
                     convert_image_bytes(data, ext, convert_to) if convert_to else (data, ext)
                 )
                 out_size = len(out_data)
-                filepath = build_unique_filepath(output_dir, url, out_ext, index)
+                if sequential:
+                    seq_counter += 1
+                    file_index = seq_counter
+                else:
+                    file_index = index
+                filepath = build_unique_filepath(
+                    output_dir, url, out_ext, file_index, sequential=sequential
+                )
                 filepath.write_bytes(out_data)
                 summary.saved += 1
                 summary.saved_images += 1
@@ -264,7 +274,7 @@ async def download_media(
             )
 
         async def fetch_direct_video(index: int, url: str) -> DownloadEvent:
-            nonlocal completed
+            nonlocal completed, seq_counter
             status_label = "failed"
             filename: str | None = None
             size_bytes: int | None = None
@@ -324,7 +334,18 @@ async def download_media(
                                         reason = "duplicate content"
                                     else:
                                         seen_hashes.add(digest)
-                                        filepath = build_unique_filepath(output_dir, str(response.url), ext, index)
+                                        if sequential:
+                                            seq_counter += 1
+                                            file_index = seq_counter
+                                        else:
+                                            file_index = index
+                                        filepath = build_unique_filepath(
+                                            output_dir,
+                                            str(response.url),
+                                            ext,
+                                            file_index,
+                                            sequential=sequential,
+                                        )
                                         temp_path.replace(filepath)
                                         filename = filepath.name
                                         summary.saved += 1

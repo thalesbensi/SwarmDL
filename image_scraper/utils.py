@@ -470,8 +470,23 @@ def decode_data_uri(data_uri: str) -> tuple[bytes, str] | None:
     return raw, ext
 
 
-def build_unique_filepath(dest_dir: Path, url: str, ext: str, index: int) -> Path:
+def build_unique_filepath(
+    dest_dir: Path,
+    url: str,
+    ext: str,
+    index: int,
+    *,
+    sequential: bool = False,
+) -> Path:
     """Build a unique, safe output file path inside dest_dir."""
+    if sequential:
+        num = max(1, index)
+        candidate = dest_dir / f"{num:03d}{ext}"
+        while candidate.exists():
+            num += 1
+            candidate = dest_dir / f"{num:03d}{ext}"
+        return candidate
+
     if url.startswith("data:"):
         stem = f"inline_image_{index:03d}"
     else:

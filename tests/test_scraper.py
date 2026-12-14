@@ -35,6 +35,7 @@ from image_scraper.queue_runner import (
     save_failed_urls,
 )
 from image_scraper.utils import (
+    build_unique_filepath,
     convert_image_bytes,
     decode_data_uri,
     detect_image_extension,
@@ -235,6 +236,20 @@ class UtilsTests(unittest.TestCase):
             # Empty list should remove failed_urls.txt
             self.assertIsNone(save_failed_urls(base, []))
             self.assertEqual(load_failed_urls(base), [])
+
+    def test_sequential_renaming(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            p1 = build_unique_filepath(d, "https://cdn.test/a9f83b72c1.png", ".png", 1, sequential=True)
+            self.assertEqual(p1.name, "001.png")
+            p1.write_bytes(PNG_1X1)
+            p2 = build_unique_filepath(d, "https://cdn.test/xyz999.jpg", ".jpg", 2, sequential=True)
+            self.assertEqual(p2.name, "002.jpg")
+
+        parser = build_parser()
+        args = parser.parse_args([])
+        apply_interactive_setting(args, "sequential", "on")
+        self.assertTrue(args.sequential)
 
 
 class _MockGalleryHandler(BaseHTTPRequestHandler):

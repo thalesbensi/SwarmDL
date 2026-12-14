@@ -138,6 +138,7 @@ async def run_bulk_queue(
     min_height: int = 0,
     allowed_formats: set[str] | None = None,
     convert_to: str | None = None,
+    sequential: bool = False,
     timeout_ms: int = 30_000,
     headed: bool = False,
     cookies_file: Path | None = None,
@@ -240,6 +241,7 @@ async def run_bulk_queue(
                                 min_height=min_height,
                                 allowed_formats=allowed_formats,
                                 convert_to=convert_to,
+                                sequential=sequential,
                                 progress_callback=(
                                     (lambda ev, _wid=worker_id, _u=extraction.page_url: on_job_progress(_wid, _u, ev))
                                     if on_job_progress
