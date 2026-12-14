@@ -2,13 +2,13 @@
 
 [![Tests](https://github.com/thalesbensi/SwarmDL/actions/workflows/tests.yml/badge.svg)](https://github.com/thalesbensi/SwarmDL/actions/workflows/tests.yml)
 
-A terminal-based Python **image and video scraper** powered by **Playwright**, **httpx**, **Rich**, and **yt-dlp**. Give it one or many URLs and SwarmDL renders pages in headless Chromium with concurrent workers, extracts images, videos, and streams, and downloads everything into its own per-URL folder inside `gallerie/`.
+A terminal-based Python **image and video scraper** powered by **Playwright**, **httpx**, **Rich**, and **yt-dlp**. Give it one or many URLs and SwarmDL renders pages in headless Chromium with concurrent workers, extracts images, videos, and streams, and downloads everything into its own per-URL folder inside `gallery/`.
 
 ## Features
 
 - **Interactive terminal mode**: prompts for URLs in a loop, supports pasting multiple URLs at once, multi-line `bulk` paste mode, or loading from a text file (`file urls.txt`).
 - **Bulk queue & parallel Playwright workers**: scrape many URLs at once using a shared Chromium browser with multiple concurrent workers (`-w` / `--workers`, default `3`), live per-worker progress bars, and a combined bulk summary table.
-- **Per-URL organization**: automatically creates a clean, unique folder per URL inside `gallerie/` (e.g., `gallerie/example.com_photos_a1b2c3/`).
+- **Per-URL organization**: automatically creates a clean, unique folder per URL inside `gallery/` (e.g., `gallery/example.com_photos_a1b2c3/`).
 - **JavaScript & lazy-loading support**: renders pages with Playwright Chromium and auto-scrolls to trigger `IntersectionObserver` and infinite-scroll galleries.
 - **Images, videos & streams**:
   - **Images**: `<img>` (`src`, `currentSrc`, `srcset`, `data-src`, etc.), `<picture><source>`, CSS `background-image`, Open Graph/Twitter meta tags, video `poster`s, and inline `data:image/...` URIs.
@@ -16,8 +16,8 @@ A terminal-based Python **image and video scraper** powered by **Playwright**, *
   - **Streams & platforms**: HLS (`.m3u8`), DASH (`.mpd`), and supported `yt-dlp` platforms (YouTube, Vimeo, Reddit, TikTok, etc.), automatically using Playwright's bundled `ffmpeg` when available.
 - **Live log feedback & progress bar**: timestamped `[INFO]`, `[FOUND]`, `[SAVED]`, `[DUP]`, `[SKIP]`, and `[FAIL]` logs above a live progress bar with real-time counters and a final summary table.
 - **Smart downloading & filtering**: reuses browser cookies and `Referer`, streams large video files to disk, detects file extensions from headers/magic bytes, filters by resolution/format or one-click `--smart-filter` (skips banners, icons, logos, tiny thumbnails, and `<nav>`/`<header>`/`<footer>`/`<aside>` UI chrome), auto-converts raster images, and skips duplicate files via SHA-256 hashing.
-- **Offline HTML gallery viewer**: automatically generates `gallerie/index.html` and `gallerie/manifest.json` so you can browse, search, and zoom all downloaded images and videos locally in your browser.
-- **Local Web UI dashboard (`--web`)**: launch a zero-dependency local browser dashboard (`http://127.0.0.1:8765`) to paste bulk URLs, configure options, monitor live worker logs/progress, dedupe, ZIP, and browse `gallerie/` in one place.
+- **Offline HTML gallery viewer**: automatically generates `gallery/index.html` and `gallery/manifest.json` so you can browse, search, and zoom all downloaded images and videos locally in your browser.
+- **Local Web UI dashboard (`--web`)**: launch a zero-dependency local browser dashboard (`http://127.0.0.1:8765`) to paste bulk URLs, configure options, monitor live worker logs/progress, dedupe, ZIP, and browse `gallery/` in one place.
 - **Windows quick launcher**: includes `swarmdl.bat` for double-click or terminal use with UTF-8 output enabled.
 
 ## Requirements
@@ -101,12 +101,12 @@ You can feed a batch of URLs in any of these ways:
   - Paste multiple URLs separated by spaces or commas on one line
   - Type `bulk` to paste a multi-line list of URLs (press Enter on an empty line to start)
   - Type `file urls.txt` to load a file directly
-  - Type `retry` to re-run any failed URLs saved in `gallerie/failed_urls.txt`
+  - Type `retry` to re-run any failed URLs saved in `gallery/failed_urls.txt`
   - Type `config` to view all current session settings
   - Type `set <option> <value>` to change any setting on the fly (e.g., `set workers 5`, `set pages 3`, `set scrolls auto`, `set smart-filter on`, `set min-width 800`, `set formats jpg,png`, `set convert jpg`, `set delay 1.5`, `set cookies cookies.txt`, `set media videos`, `set index off`)
   - Type `save` / `reset` to persist or clear default settings, or `preset save|load|list|delete <name>` to manage named presets
   - Type `web` to launch the Local Web UI dashboard in your browser (`http://127.0.0.1:8765`)
-  - Type `index` to rebuild `gallerie/index.html` on demand, `open` to launch it in your browser, `open-last` to open the last downloaded folder, `list`/`stats` to inspect downloaded folders and disk usage, `dedupe` to clean cross-folder duplicates, or `zip [folder]` to pack a folder into a `.zip` archive
+  - Type `index` to rebuild `gallery/index.html` on demand, `open` to launch it in your browser, `open-last` to open the last downloaded folder, `list`/`stats` to inspect downloaded folders and disk usage, `dedupe` to clean cross-folder duplicates, or `zip [folder]` to pack a folder into a `.zip` archive
 
 ### Python CLI (`scraper.py`)
 
@@ -142,7 +142,7 @@ swarmdl https://example.com --dry-run
 | `urls` | *(interactive)* | One or more URLs to scrape. Omit (with no `--file`) to enter interactive mode |
 | `-f, --file` | *(none)* | Text file containing URLs to scrape in bulk (one or more per line, `#` comments ignored) |
 | `-w, --workers` | `3` | Number of concurrent Playwright workers for bulk URL scraping |
-| `-o, --output` | `<project>/gallerie` | Base output folder (defaults to the project's `gallerie/` folder regardless of CWD) |
+| `-o, --output` | `<project>/gallery` | Base output folder (defaults to the project's `gallery/` folder regardless of CWD) |
 | `--media` | `all` | Media types to download: `all`, `images`, or `videos` |
 | `--scrolls` | `5` | Number of scroll passes, or `auto` to scroll until the page stops loading new content |
 | `--pages` | `1` | Max pages to crawl per URL by following pagination "Next" links |
@@ -162,7 +162,7 @@ swarmdl https://example.com --dry-run
 | `--user-agent` | *(default)* | Custom User-Agent string for Playwright, `httpx`, and `yt-dlp` |
 | `-H, --header` | *(none)* | Extra HTTP header in `Key: Value` format (repeatable) |
 | `-q, --quiet` | `false` | Hide per-file log lines and show only progress bar & summary |
-| `--no-index` | `false` | Skip updating `gallerie/index.html` and `gallerie/manifest.json` |
+| `--no-index` | `false` | Skip updating `gallery/index.html` and `gallery/manifest.json` |
 | `--preset` | *(none)* | Load a saved named preset from `~/.swarmdl_config.json` |
 | `--retry-failed` | `false` | Retry failed URLs saved in `<output>/failed_urls.txt` |
 | `--dry-run` | `false` | Scan and preview discovered images/videos without downloading files |
@@ -177,10 +177,10 @@ swarmdl https://example.com --dry-run
 
 ## Output Structure
 
-By default, every scraped URL is saved in its own subfolder inside the project's `gallerie/` directory (no matter which folder you run `swarmdl` from):
+By default, every scraped URL is saved in its own subfolder inside the project's `gallery/` directory (no matter which folder you run `swarmdl` from):
 
 ```text
-gallerie/
+gallery/
 ├── index.html              # Offline gallery viewer (search, filter, lightbox)
 ├── manifest.json           # Scraped URL metadata
 ├── failed_urls.txt         # Created only when URLs fail (used by --retry-failed / retry)

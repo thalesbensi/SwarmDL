@@ -73,7 +73,7 @@ from .web_ui import run_web_ui
 
 console = Console()
 _LAST_SAVED_FOLDER: Path | None = None
-DEFAULT_GALLERIE_DIR = Path(__file__).resolve().parent.parent / "gallerie"
+DEFAULT_GALLERY_DIR = Path(__file__).resolve().parent.parent / "gallery"
 
 
 def open_path_in_os(target: Path) -> None:
@@ -132,7 +132,7 @@ def _parse_scrolls_arg(value: str) -> int | str:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="swarmdl",
-        description="SwarmDL — terminal-based image & video scraper that saves media per URL into gallerie/.",
+        description="SwarmDL — terminal-based image & video scraper that saves media per URL into gallery/.",
     )
     parser.add_argument(
         "urls",
@@ -156,8 +156,8 @@ def build_parser() -> argparse.ArgumentParser:
         "-o",
         "--output",
         type=Path,
-        default=DEFAULT_GALLERIE_DIR,
-        help=f"Base output directory (default: {DEFAULT_GALLERIE_DIR}).",
+        default=DEFAULT_GALLERY_DIR,
+        help=f"Base output directory (default: {DEFAULT_GALLERY_DIR}).",
     )
     parser.add_argument(
         "--media",
@@ -273,7 +273,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-index",
         action="store_true",
-        help="Skip updating gallerie/manifest.json and gallerie/index.html after scraping.",
+        help="Skip updating gallery/manifest.json and gallery/index.html after scraping.",
     )
     parser.add_argument(
         "--preset",

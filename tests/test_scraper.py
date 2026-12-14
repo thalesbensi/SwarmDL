@@ -239,7 +239,7 @@ class UtilsTests(unittest.TestCase):
 
     def test_failed_urls_save_load_and_clear(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp) / "gallerie"
+            base = Path(tmp) / "gallery"
             path = save_failed_urls(base, ["https://a.test/1", "https://b.test/2", "https://a.test/1"])
             self.assertIsNotNone(path)
             self.assertEqual(load_failed_urls(base), ["https://a.test/1", "https://b.test/2"])
@@ -327,7 +327,7 @@ class UtilsTests(unittest.TestCase):
 
     def test_collect_gallery_stats(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp) / "gallerie"
+            base = Path(tmp) / "gallery"
             f1 = base / "site_a"
             f1.mkdir(parents=True)
             (f1 / "pic.png").write_bytes(PNG_1X1)
@@ -352,7 +352,7 @@ class UtilsTests(unittest.TestCase):
 
     def test_cross_folder_dedupe(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp) / "gallerie"
+            base = Path(tmp) / "gallery"
             fa = base / "folder_a"
             fb = base / "folder_b"
             fa.mkdir(parents=True)
@@ -471,7 +471,7 @@ class _MockGalleryHandler(BaseHTTPRequestHandler):
 
 
 class EndToEndScraperTests(unittest.TestCase):
-    def test_scrape_two_urls_into_separate_gallerie_folders(self) -> None:
+    def test_scrape_two_urls_into_separate_gallery_folders(self) -> None:
         server = ThreadingHTTPServer(("127.0.0.1", 0), _MockGalleryHandler)
         port = server.server_address[1]
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -479,9 +479,9 @@ class EndToEndScraperTests(unittest.TestCase):
 
         try:
             with tempfile.TemporaryDirectory() as tmp:
-                gallerie_dir = Path(tmp) / "gallerie"
+                gallery_dir = Path(tmp) / "gallery"
                 parser = build_parser()
-                args = parser.parse_args(["--output", str(gallerie_dir), "--scrolls", "1"])
+                args = parser.parse_args(["--output", str(gallery_dir), "--scrolls", "1"])
 
                 url_a = f"http://127.0.0.1:{port}/gallery-a"
                 url_b = f"http://127.0.0.1:{port}/gallery-b"
@@ -492,11 +492,11 @@ class EndToEndScraperTests(unittest.TestCase):
                 self.assertEqual(rc_a, 0)
                 self.assertEqual(rc_b, 0)
 
-                subfolders = sorted(p for p in gallerie_dir.iterdir() if p.is_dir())
+                subfolders = sorted(p for p in gallery_dir.iterdir() if p.is_dir())
                 self.assertEqual(len(subfolders), 2)
 
-                folder_a = gallerie_dir / url_to_folder_name(url_a)
-                folder_b = gallerie_dir / url_to_folder_name(url_b)
+                folder_a = gallery_dir / url_to_folder_name(url_a)
+                folder_b = gallery_dir / url_to_folder_name(url_b)
 
                 files_a = list(folder_a.iterdir())
                 files_b = list(folder_b.iterdir())
@@ -522,7 +522,7 @@ class EndToEndScraperTests(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_path = Path(tmp)
-                gallerie_dir = tmp_path / "gallerie"
+                gallery_dir = tmp_path / "gallery"
                 urls_file = tmp_path / "urls.txt"
 
                 url_a = f"http://127.0.0.1:{port}/gallery-a"
@@ -535,14 +535,14 @@ class EndToEndScraperTests(unittest.TestCase):
                 loaded = load_urls_from_file(urls_file)
                 parser = build_parser()
                 args = parser.parse_args(
-                    ["--output", str(gallerie_dir), "--workers", "2", "--scrolls", "1"]
+                    ["--output", str(gallery_dir), "--workers", "2", "--scrolls", "1"]
                 )
 
                 rc = asyncio.run(scrape_bulk_urls(loaded, args))
                 self.assertEqual(rc, 0)
 
-                folder_a = gallerie_dir / url_to_folder_name(url_a)
-                folder_b = gallerie_dir / url_to_folder_name(url_b)
+                folder_a = gallery_dir / url_to_folder_name(url_a)
+                folder_b = gallery_dir / url_to_folder_name(url_b)
 
                 self.assertEqual(len(list(folder_a.iterdir())), 5)
                 self.assertEqual(len(list(folder_b.iterdir())), 1)
@@ -594,12 +594,12 @@ class EndToEndScraperTests(unittest.TestCase):
 
         try:
             with tempfile.TemporaryDirectory() as tmp:
-                gallerie_dir = Path(tmp) / "gallerie"
+                gallery_dir = Path(tmp) / "gallery"
                 parser = build_parser()
                 args = parser.parse_args(
                     [
                         "--output",
-                        str(gallerie_dir),
+                        str(gallery_dir),
                         "--scrolls",
                         "0",
                         "--min-width",
@@ -614,7 +614,7 @@ class EndToEndScraperTests(unittest.TestCase):
                 rc = asyncio.run(scrape_single_url(url, args))
                 self.assertEqual(rc, 0)
 
-                saved = list((gallerie_dir / url_to_folder_name(url)).iterdir())
+                saved = list((gallery_dir / url_to_folder_name(url)).iterdir())
                 self.assertEqual(len(saved), 1)
                 self.assertEqual(saved[0].name, "large.png")
         finally:
@@ -662,16 +662,16 @@ class EndToEndScraperTests(unittest.TestCase):
 
         try:
             with tempfile.TemporaryDirectory() as tmp:
-                gallerie_dir = Path(tmp) / "gallerie"
+                gallery_dir = Path(tmp) / "gallery"
                 parser = build_parser()
                 args = parser.parse_args(
-                    ["--output", str(gallerie_dir), "--scrolls", "0", "--pages", "3"]
+                    ["--output", str(gallery_dir), "--scrolls", "0", "--pages", "3"]
                 )
                 url = f"http://127.0.0.1:{port}/album/1"
                 rc = asyncio.run(scrape_single_url(url, args))
                 self.assertEqual(rc, 0)
 
-                saved_names = sorted(p.name for p in (gallerie_dir / url_to_folder_name(url)).iterdir())
+                saved_names = sorted(p.name for p in (gallery_dir / url_to_folder_name(url)).iterdir())
                 self.assertEqual(saved_names, ["page1.png", "page2.png"])
         finally:
             server.shutdown()
@@ -709,7 +709,7 @@ class EndToEndScraperTests(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_path = Path(tmp)
-                gallerie_dir = tmp_path / "gallerie"
+                gallery_dir = tmp_path / "gallery"
                 cookies_file = tmp_path / "cookies.txt"
                 cookies_file.write_text(
                     "# Netscape HTTP Cookie File\n"
@@ -721,7 +721,7 @@ class EndToEndScraperTests(unittest.TestCase):
                 args = parser.parse_args(
                     [
                         "--output",
-                        str(gallerie_dir),
+                        str(gallery_dir),
                         "--scrolls",
                         "0",
                         "--cookies",
@@ -732,7 +732,7 @@ class EndToEndScraperTests(unittest.TestCase):
                 rc = asyncio.run(scrape_single_url(url, args))
                 self.assertEqual(rc, 0)
 
-                saved = list((gallerie_dir / url_to_folder_name(url)).iterdir())
+                saved = list((gallery_dir / url_to_folder_name(url)).iterdir())
                 self.assertEqual(len(saved), 1)
                 self.assertEqual(saved[0].name, "private-img.png")
         finally:
@@ -746,12 +746,12 @@ class EndToEndScraperTests(unittest.TestCase):
 
         try:
             with tempfile.TemporaryDirectory() as tmp:
-                gallerie_dir = Path(tmp) / "gallerie"
+                gallery_dir = Path(tmp) / "gallery"
                 parser = build_parser()
                 args = parser.parse_args(
                     [
                         "--output",
-                        str(gallerie_dir),
+                        str(gallery_dir),
                         "--scrolls",
                         "0",
                         "--media",
@@ -764,7 +764,7 @@ class EndToEndScraperTests(unittest.TestCase):
                 rc = asyncio.run(scrape_single_url(url, args))
                 self.assertEqual(rc, 0)
 
-                saved = list((gallerie_dir / url_to_folder_name(url)).iterdir())
+                saved = list((gallery_dir / url_to_folder_name(url)).iterdir())
                 self.assertEqual(len(saved), 1)
                 self.assertEqual(saved[0].name, "photo.jpg")
                 self.assertTrue(saved[0].read_bytes().startswith(b"\xff\xd8\xff"))
@@ -779,16 +779,16 @@ class EndToEndScraperTests(unittest.TestCase):
 
         try:
             with tempfile.TemporaryDirectory() as tmp:
-                gallerie_dir = Path(tmp) / "gallerie"
+                gallery_dir = Path(tmp) / "gallery"
                 parser = build_parser()
-                args = parser.parse_args(["--output", str(gallerie_dir), "--scrolls", "0"])
+                args = parser.parse_args(["--output", str(gallery_dir), "--scrolls", "0"])
                 url = f"http://127.0.0.1:{port}/gallery-a"
 
                 rc = asyncio.run(scrape_single_url(url, args))
                 self.assertEqual(rc, 0)
 
-                index_path = gallerie_dir / "index.html"
-                manifest_path = gallerie_dir / "manifest.json"
+                index_path = gallery_dir / "index.html"
+                manifest_path = gallery_dir / "manifest.json"
                 self.assertTrue(index_path.is_file())
                 self.assertTrue(manifest_path.is_file())
 
@@ -799,13 +799,13 @@ class EndToEndScraperTests(unittest.TestCase):
                 self.assertIn("clip.mp4", html_text)
 
                 # Verify --no-index skips creating index.html
-                gallerie_no_idx = Path(tmp) / "gallerie_noindex"
+                gallery_no_idx = Path(tmp) / "gallery_noindex"
                 args_no_idx = parser.parse_args(
-                    ["--output", str(gallerie_no_idx), "--scrolls", "0", "--no-index"]
+                    ["--output", str(gallery_no_idx), "--scrolls", "0", "--no-index"]
                 )
                 rc2 = asyncio.run(scrape_single_url(url, args_no_idx))
                 self.assertEqual(rc2, 0)
-                self.assertFalse((gallerie_no_idx / "index.html").exists())
+                self.assertFalse((gallery_no_idx / "index.html").exists())
         finally:
             server.shutdown()
             server.server_close()
@@ -817,16 +817,16 @@ class EndToEndScraperTests(unittest.TestCase):
 
         try:
             with tempfile.TemporaryDirectory() as tmp:
-                gallerie_dir = Path(tmp) / "gallerie"
+                gallery_dir = Path(tmp) / "gallery"
                 parser = build_parser()
                 args = parser.parse_args(
-                    ["--output", str(gallerie_dir), "--scrolls", "0", "--dry-run"]
+                    ["--output", str(gallery_dir), "--scrolls", "0", "--dry-run"]
                 )
                 url = f"http://127.0.0.1:{port}/gallery-a"
 
                 rc = asyncio.run(scrape_single_url(url, args))
                 self.assertEqual(rc, 0)
-                self.assertFalse(gallerie_dir.exists())
+                self.assertFalse(gallery_dir.exists())
         finally:
             server.shutdown()
             server.server_close()
@@ -840,10 +840,10 @@ class EndToEndScraperTests(unittest.TestCase):
 
         try:
             with tempfile.TemporaryDirectory() as tmp:
-                gallerie_dir = Path(tmp) / "gallerie"
+                gallery_dir = Path(tmp) / "gallery"
                 parser = build_parser()
                 args = parser.parse_args(
-                    ["--output", str(gallerie_dir), "--scrolls", "0", "--zip"]
+                    ["--output", str(gallery_dir), "--scrolls", "0", "--zip"]
                 )
                 url = f"http://127.0.0.1:{port}/gallery-b"
 
@@ -851,7 +851,7 @@ class EndToEndScraperTests(unittest.TestCase):
                 self.assertEqual(rc, 0)
 
                 folder_name = url_to_folder_name(url)
-                zip_path = gallerie_dir / f"{folder_name}.zip"
+                zip_path = gallery_dir / f"{folder_name}.zip"
                 self.assertTrue(zip_path.is_file())
                 with zipfile.ZipFile(zip_path) as zf:
                     self.assertEqual(zf.namelist(), ["photo.png"])
@@ -891,12 +891,12 @@ class EndToEndScraperTests(unittest.TestCase):
 
         try:
             with tempfile.TemporaryDirectory() as tmp:
-                gallerie_dir = Path(tmp) / "gallerie"
+                gallery_dir = Path(tmp) / "gallery"
                 parser = build_parser()
                 args = parser.parse_args(
                     [
                         "--output",
-                        str(gallerie_dir),
+                        str(gallery_dir),
                         "--scrolls",
                         "0",
                         "--user-agent",
@@ -909,7 +909,7 @@ class EndToEndScraperTests(unittest.TestCase):
                 rc = asyncio.run(scrape_single_url(url, args))
                 self.assertEqual(rc, 0)
 
-                saved = list((gallerie_dir / url_to_folder_name(url)).iterdir())
+                saved = list((gallery_dir / url_to_folder_name(url)).iterdir())
                 self.assertEqual(len(saved), 1)
                 self.assertEqual(saved[0].name, "gated.png")
         finally:
@@ -926,10 +926,10 @@ class EndToEndScraperTests(unittest.TestCase):
 
         try:
             with tempfile.TemporaryDirectory() as tmp:
-                gallerie_dir = Path(tmp) / "gallerie"
+                gallery_dir = Path(tmp) / "gallery"
                 cfg_path = Path(tmp) / "web_presets.json"
                 web_server = create_web_server(
-                    gallerie_dir, host="127.0.0.1", port=0, config_path=cfg_path
+                    gallery_dir, host="127.0.0.1", port=0, config_path=cfg_path
                 )
                 web_port = web_server.server_address[1]
                 threading.Thread(target=web_server.serve_forever, daemon=True).start()
@@ -1018,8 +1018,8 @@ class EndToEndScraperTests(unittest.TestCase):
                             json={"folder": folder_name, "new_name": "renamed_album"},
                         )
                         self.assertEqual(r_rename.status_code, 200)
-                        self.assertTrue((gallerie_dir / "renamed_album").is_dir())
-                        self.assertTrue((gallerie_dir / "renamed_album.zip").is_file())
+                        self.assertTrue((gallery_dir / "renamed_album").is_dir())
+                        self.assertTrue((gallery_dir / "renamed_album.zip").is_file())
                         folder_name = "renamed_album"
 
                         # 9. Batch Move, Batch ZIP & Batch Delete via API
@@ -1032,8 +1032,8 @@ class EndToEndScraperTests(unittest.TestCase):
                         )
                         self.assertEqual(r_bmove.status_code, 200)
                         self.assertEqual(r_bmove.json()["moved"], 1)
-                        self.assertTrue((gallerie_dir / "curated_picks" / "photo.png").is_file())
-                        self.assertFalse((gallerie_dir / folder_name / "photo.png").exists())
+                        self.assertTrue((gallery_dir / "curated_picks" / "photo.png").is_file())
+                        self.assertFalse((gallery_dir / folder_name / "photo.png").exists())
 
                         r_bzip = client.post(
                             f"{base_url}/api/batch-zip",
@@ -1048,7 +1048,7 @@ class EndToEndScraperTests(unittest.TestCase):
                         )
                         self.assertEqual(r_bdel.status_code, 200)
                         self.assertEqual(r_bdel.json()["deleted"], 1)
-                        self.assertFalse((gallerie_dir / "curated_picks" / "photo.png").exists())
+                        self.assertFalse((gallery_dir / "curated_picks" / "photo.png").exists())
 
                         # 10. Delete folder via API (and reject path traversal)
                         r_del_bad = client.post(f"{base_url}/api/delete", json={"folder": "../outside"})
@@ -1059,7 +1059,7 @@ class EndToEndScraperTests(unittest.TestCase):
                             json={"folder": folder_name},
                         )
                         self.assertEqual(r_del_folder.status_code, 200)
-                        self.assertFalse((gallerie_dir / folder_name).exists())
+                        self.assertFalse((gallery_dir / folder_name).exists())
                 finally:
                     web_server.shutdown()
                     web_server.server_close()
@@ -1126,16 +1126,16 @@ class EndToEndScraperTests(unittest.TestCase):
 
         try:
             with tempfile.TemporaryDirectory() as tmp:
-                gallerie_dir = Path(tmp) / "gallerie"
+                gallery_dir = Path(tmp) / "gallery"
                 parser = build_parser()
                 args = parser.parse_args(
-                    ["--output", str(gallerie_dir), "--scrolls", "0", "--smart-filter"]
+                    ["--output", str(gallery_dir), "--scrolls", "0", "--smart-filter"]
                 )
                 url = f"http://127.0.0.1:{port}/smart"
                 rc = asyncio.run(scrape_single_url(url, args))
                 self.assertEqual(rc, 0)
 
-                saved = list((gallerie_dir / url_to_folder_name(url)).iterdir())
+                saved = list((gallery_dir / url_to_folder_name(url)).iterdir())
                 self.assertEqual(len(saved), 1)
                 self.assertEqual(saved[0].name, "real-photo.png")
         finally:

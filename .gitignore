@@ -1,7 +1,7 @@
 .venv/
 __pycache__/
 *.pyc
-gallerie/
+gallery/
 .pytest_cache/
 *.egg-info/
 build/

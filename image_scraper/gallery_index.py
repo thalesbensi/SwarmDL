@@ -1,4 +1,4 @@
-"""Offline HTML gallery viewer and JSON manifest generator for gallerie/."""
+"""Offline HTML gallery viewer and JSON manifest generator for gallery/."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ def update_manifest(
     source_url: str,
     pages_crawled: int = 1,
 ) -> Path:
-    """Update gallerie/manifest.json with metadata for a scraped folder."""
+    """Update gallery/manifest.json with metadata for a scraped folder."""
     base_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = base_dir / "manifest.json"
 
