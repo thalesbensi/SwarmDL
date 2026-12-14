@@ -677,6 +677,27 @@ class EndToEndScraperTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_dry_run_skips_downloading_files(self) -> None:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _MockGalleryHandler)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                gallerie_dir = Path(tmp) / "gallerie"
+                parser = build_parser()
+                args = parser.parse_args(
+                    ["--output", str(gallerie_dir), "--scrolls", "0", "--dry-run"]
+                )
+                url = f"http://127.0.0.1:{port}/gallery-a"
+
+                rc = asyncio.run(scrape_single_url(url, args))
+                self.assertEqual(rc, 0)
+                self.assertFalse(gallerie_dir.exists())
+        finally:
+            server.shutdown()
+            server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

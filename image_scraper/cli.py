@@ -257,6 +257,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Retry URLs saved in <output>/failed_urls.txt from the last failed run.",
     )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Scan pages and preview discovered images/videos without downloading files.",
+    )
     return parser
 
 
@@ -324,6 +329,19 @@ def _print_bulk_summary(results: list[JobResult], base_output: Path) -> None:
                 str(vids),
                 _format_bytes(size),
                 folder_cell,
+            )
+        elif res.status == "dry_run":
+            ok_count += 1
+            total_images += res.discovered_images
+            total_videos += res.discovered_videos
+            table.add_row(
+                str(res.index),
+                _short_url(res.url, 48),
+                "[bold cyan]DRY-RUN[/bold cyan]",
+                str(res.discovered_images),
+                str(res.discovered_videos),
+                "-",
+                "(preview)",
             )
         elif res.status == "no_media":
             ok_count += 1
@@ -424,6 +442,21 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
         ytdlp_count=len(ytdlp_urls),
     )
     breakdown = f" ({breakdown_text})" if breakdown_text else ""
+    if getattr(args, "dry_run", False):
+        _log(
+            console,
+            "DRY",
+            "bold cyan",
+            f"Preview only — encountered [bold]{total}[/bold] media item(s){escape(breakdown)} "
+            f"({len(image_urls)} image(s), {len(video_urls) + len(ytdlp_urls)} video(s)). No files downloaded.",
+        )
+        if not args.quiet:
+            for idx, img_u in enumerate(image_urls, start=1):
+                _log(console, "IMG", "cyan", f"#{idx:02d} {escape(_short_url(img_u, 90))}")
+            for idx, vid_u in enumerate(video_urls + ytdlp_urls, start=1):
+                _log(console, "VID", "magenta", f"#{idx:02d} {escape(_short_url(vid_u, 90))}")
+        return 0
+
     _log(
         console,
         "FOUND",
@@ -668,6 +701,15 @@ async def scrape_bulk_urls(raw_urls: list[str], args: argparse.Namespace) -> int
                     f"{result.summary.saved} saved ({_format_bytes(result.summary.total_bytes_saved)})",
                     prefix=f"W{wid}",
                 )
+            elif result.status == "dry_run":
+                _log(
+                    progress.console,
+                    "DRY",
+                    "bold cyan",
+                    f"{escape(_short_url(result.url, 56))} — "
+                    f"{result.discovered_images} image(s), {result.discovered_videos} video(s) (preview)",
+                    prefix=f"W{wid}",
+                )
             elif result.status == "no_media":
                 _log(
                     progress.console,
@@ -705,6 +747,7 @@ async def scrape_bulk_urls(raw_urls: list[str], args: argparse.Namespace) -> int
                 cookies_file=getattr(args, "cookies", None),
                 user_data_dir=getattr(args, "user_data_dir", None),
                 proxy=getattr(args, "proxy", None),
+                dry_run=getattr(args, "dry_run", False),
                 on_worker_start=on_worker_start,
                 on_worker_status=on_worker_status,
                 on_job_found=on_job_found,
@@ -920,10 +963,14 @@ def apply_interactive_setting(args: argparse.Namespace, key: str, raw_value: str
         args.proxy = val_unquoted
         return f"proxy = {args.proxy}"
 
+    if opt == "dry-run":
+        args.dry_run = _parse_bool(val_unquoted)
+        return f"dry-run = {'on' if args.dry_run else 'off'}"
+
     raise ValueError(
         f"Unknown setting {key!r}. Available: media, workers, pages, scrolls, concurrency, "
         "timeout, min-bytes, min-width, min-height, formats, convert, cookies, "
-        "user-data-dir, output, headed, quiet, index, sequential, proxy."
+        "user-data-dir, output, headed, quiet, index, sequential, proxy, dry-run."
     )
 
 
@@ -951,6 +998,7 @@ def _print_config(args: argparse.Namespace) -> None:
     table.add_row("index", "off" if getattr(args, "no_index", False) else "on", "set index on | off")
     table.add_row("sequential", "on" if getattr(args, "sequential", False) else "off", "set sequential on | off")
     table.add_row("proxy", str(getattr(args, "proxy", None) or "none"), "set proxy http://127.0.0.1:8080")
+    table.add_row("dry-run", "on" if getattr(args, "dry_run", False) else "off", "set dry-run on | off")
 
     console.print(table)
 

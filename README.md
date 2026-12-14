@@ -127,6 +127,7 @@ You can feed a batch of URLs in any of these ways:
 | `--no-index` | `false` | Skip updating `gallerie/index.html` and `gallerie/manifest.json` |
 | `--preset` | *(none)* | Load a saved named preset from `~/.swarmdl_config.json` |
 | `--retry-failed` | `false` | Retry failed URLs saved in `<output>/failed_urls.txt` |
+| `--dry-run` | `false` | Scan and preview discovered images/videos without downloading files |
 
 ## Output Structure
 

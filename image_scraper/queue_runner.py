@@ -24,10 +24,12 @@ from .utils import normalize_url, parse_playwright_proxy, url_to_folder_name
 class JobResult:
     index: int
     url: str
-    status: str  # "ok" | "no_media" | "failed"
+    status: str  # "ok" | "no_media" | "dry_run" | "failed"
     output_dir: Path | None = None
     summary: DownloadSummary | None = None
     error: str | None = None
+    discovered_images: int = 0
+    discovered_videos: int = 0
 
 
 def parse_urls_from_text(text: str) -> list[str]:
@@ -144,6 +146,7 @@ async def run_bulk_queue(
     cookies_file: Path | None = None,
     user_data_dir: Path | None = None,
     proxy: str | None = None,
+    dry_run: bool = False,
     on_worker_start: Callable[[int, int, str], None] | None = None,
     on_worker_status: Callable[[int, str, str], None] | None = None,
     on_job_found: Callable[[int, str, int, str], None] | None = None,
@@ -229,36 +232,46 @@ async def run_bulk_queue(
                             if on_job_found:
                                 on_job_found(worker_id, extraction.page_url, total_media, breakdown)
 
-                            summary = await download_media(
-                                image_urls,
-                                dest_dir,
-                                video_urls=video_urls,
-                                ytdlp_urls=ytdlp_urls,
-                                referer=extraction.page_url,
-                                user_agent=extraction.user_agent,
-                                cookies=extraction.cookies,
-                                cookies_file=cookies_file,
-                                concurrency=concurrency,
-                                min_bytes=min_bytes,
-                                min_width=min_width,
-                                min_height=min_height,
-                                allowed_formats=allowed_formats,
-                                convert_to=convert_to,
-                                sequential=sequential,
-                                proxy=proxy,
-                                progress_callback=(
-                                    (lambda ev, _wid=worker_id, _u=extraction.page_url: on_job_progress(_wid, _u, ev))
-                                    if on_job_progress
-                                    else None
-                                ),
-                            )
-                            job_result = JobResult(
-                                index=job_index,
-                                url=extraction.page_url,
-                                status="ok",
-                                output_dir=dest_dir,
-                                summary=summary,
-                            )
+                            if dry_run:
+                                job_result = JobResult(
+                                    index=job_index,
+                                    url=extraction.page_url,
+                                    status="dry_run",
+                                    output_dir=dest_dir,
+                                    discovered_images=len(image_urls),
+                                    discovered_videos=len(video_urls) + len(ytdlp_urls),
+                                )
+                            else:
+                                summary = await download_media(
+                                    image_urls,
+                                    dest_dir,
+                                    video_urls=video_urls,
+                                    ytdlp_urls=ytdlp_urls,
+                                    referer=extraction.page_url,
+                                    user_agent=extraction.user_agent,
+                                    cookies=extraction.cookies,
+                                    cookies_file=cookies_file,
+                                    concurrency=concurrency,
+                                    min_bytes=min_bytes,
+                                    min_width=min_width,
+                                    min_height=min_height,
+                                    allowed_formats=allowed_formats,
+                                    convert_to=convert_to,
+                                    sequential=sequential,
+                                    proxy=proxy,
+                                    progress_callback=(
+                                        (lambda ev, _wid=worker_id, _u=extraction.page_url: on_job_progress(_wid, _u, ev))
+                                        if on_job_progress
+                                        else None
+                                    ),
+                                )
+                                job_result = JobResult(
+                                    index=job_index,
+                                    url=extraction.page_url,
+                                    status="ok",
+                                    output_dir=dest_dir,
+                                    summary=summary,
+                                )
                     except Exception as exc:
                         job_result = JobResult(
                             index=job_index,

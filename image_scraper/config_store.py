@@ -30,6 +30,9 @@ SETTING_FIELDS = (
     "no_index",
     "sequential",
     "proxy",
+    "dry_run",
+    "delay",
+    "zip_output",
 )
 
 
