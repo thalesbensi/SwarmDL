@@ -48,10 +48,12 @@ from .gallery_index import build_gallery_index, update_manifest
 from .queue_runner import (
     JobResult,
     format_source_breakdown,
+    load_failed_urls,
     load_urls_from_file,
     parse_urls_from_text,
     prepare_url_queue,
     run_bulk_queue,
+    save_failed_urls,
 )
 from .utils import normalize_url, parse_allowed_formats, url_to_folder_name
 
@@ -221,6 +223,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Load a saved named preset from ~/.swarmdl_config.json.",
     )
+    parser.add_argument(
+        "--retry-failed",
+        action="store_true",
+        help="Retry URLs saved in <output>/failed_urls.txt from the last failed run.",
+    )
     return parser
 
 
@@ -360,6 +367,7 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
     except Exception as exc:
         err_text = str(exc)
         _log(console, "ERROR", "bold red", f"Failed to load page: {escape(err_text)}")
+        save_failed_urls(args.output, [url])
         if "Executable doesn't exist" in err_text or "playwright install" in err_text.lower():
             console.print(
                 "[yellow]Hint:[/yellow] Install Playwright's Chromium browser first with:\n"
@@ -695,8 +703,19 @@ async def scrape_bulk_urls(raw_urls: list[str], args: argparse.Namespace) -> int
             if not args.quiet:
                 _log(console, "INDEX", "cyan", f"Updated gallery viewer: [bold]{escape(str(index_path.resolve()))}[/bold]")
 
+    failed_urls = [r.url for r in results if r.status == "failed"]
+    failed_path = save_failed_urls(args.output, failed_urls)
+    if failed_path is not None:
+        _log(
+            console,
+            "WARN",
+            "yellow",
+            f"Saved {len(failed_urls)} failed URL(s) to [bold]{escape(str(failed_path))}[/bold] "
+            "(use [bold]retry[/bold] or [bold]--retry-failed[/bold] to retry).",
+        )
+
     _print_bulk_summary(results, args.output)
-    return 0 if all(r.status != "failed" for r in results) else 1
+    return 0 if not failed_urls else 1
 
 
 def _read_bulk_interactive_urls() -> list[str]:
@@ -896,6 +915,7 @@ async def _run_interactive(args: argparse.Namespace) -> int:
             "  • Paste [bold]one URL[/bold] or [bold]multiple URLs[/bold] (space/comma separated)\n"
             "  • Type [bold]bulk[/bold] to paste a multi-line list of URLs\n"
             "  • Type [bold]file <path>[/bold] to queue URLs from a text file (e.g. [dim]file urls.txt[/dim])\n"
+            "  • Type [bold]retry[/bold] to re-run failed URLs from [dim]failed_urls.txt[/dim]\n"
             "  • Type [bold]config[/bold] to view all current settings\n"
             "  • Type [bold]set <option> <value>[/bold] to change any setting live (e.g. [dim]set pages 3[/dim], [dim]set convert jpg[/dim])\n"
             "  • Type [bold]save[/bold] / [bold]reset[/bold] or [bold]preset save|load|list|delete <name>[/bold] to manage presets\n"
@@ -1028,6 +1048,15 @@ async def _run_interactive(args: argparse.Namespace) -> int:
             await scrape_bulk_urls(file_urls, args)
             continue
 
+        if lower == "retry":
+            retry_urls = load_failed_urls(args.output)
+            if not retry_urls:
+                console.print(f"[dim]No failed URLs found in {escape(str(args.output / 'failed_urls.txt'))}.[/dim]")
+                continue
+            console.print(f"[cyan]Retrying {len(retry_urls)} failed URL(s)...[/cyan]")
+            await scrape_bulk_urls(retry_urls, args)
+            continue
+
         if lower == "index":
             index_path = build_gallery_index(args.output)
             console.print(f"[green]Rebuilt gallery index:[/green] [bold]{escape(str(index_path.resolve()))}[/bold]")
@@ -1091,6 +1120,13 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     collected_urls: list[str] = []
+    if getattr(args, "retry_failed", False):
+        retry_urls = load_failed_urls(args.output)
+        if not retry_urls:
+            console.print(f"[yellow]No failed URLs found in {escape(str(args.output / 'failed_urls.txt'))}.[/yellow]")
+            return 0
+        collected_urls.extend(retry_urls)
+
     if args.file:
         if not args.file.is_file():
             console.print(f"[bold red]URL file not found:[/bold red] {escape(str(args.file))}")

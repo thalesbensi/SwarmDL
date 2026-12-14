@@ -28,9 +28,11 @@ from image_scraper.config_store import (
 )
 from image_scraper.downloader import has_ytdlp_extractor
 from image_scraper.queue_runner import (
+    load_failed_urls,
     load_urls_from_file,
     parse_urls_from_text,
     prepare_url_queue,
+    save_failed_urls,
 )
 from image_scraper.utils import (
     convert_image_bytes,
@@ -222,6 +224,17 @@ class UtilsTests(unittest.TestCase):
             self.assertEqual(list_presets(cfg), [])
             clear_defaults(cfg)
             self.assertEqual(load_defaults(cfg), {})
+
+    def test_failed_urls_save_load_and_clear(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "gallerie"
+            path = save_failed_urls(base, ["https://a.test/1", "https://b.test/2", "https://a.test/1"])
+            self.assertIsNotNone(path)
+            self.assertEqual(load_failed_urls(base), ["https://a.test/1", "https://b.test/2"])
+
+            # Empty list should remove failed_urls.txt
+            self.assertIsNone(save_failed_urls(base, []))
+            self.assertEqual(load_failed_urls(base), [])
 
 
 class _MockGalleryHandler(BaseHTTPRequestHandler):

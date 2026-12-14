@@ -67,6 +67,7 @@ You can feed a batch of URLs in any of these ways:
   - Paste multiple URLs separated by spaces or commas on one line
   - Type `bulk` to paste a multi-line list of URLs (press Enter on an empty line to start)
   - Type `file urls.txt` to load a file directly
+  - Type `retry` to re-run any failed URLs saved in `gallerie/failed_urls.txt`
   - Type `config` to view all current session settings
   - Type `set <option> <value>` to change any setting on the fly (e.g., `set workers 5`, `set pages 3`, `set min-width 800`, `set formats jpg,png`, `set convert jpg`, `set cookies cookies.txt`, `set media videos`, `set index off`)
   - Type `save` / `reset` to persist or clear default settings, or `preset save|load|list|delete <name>` to manage named presets
@@ -123,6 +124,7 @@ You can feed a batch of URLs in any of these ways:
 | `-q, --quiet` | `false` | Hide per-file log lines and show only progress bar & summary |
 | `--no-index` | `false` | Skip updating `gallerie/index.html` and `gallerie/manifest.json` |
 | `--preset` | *(none)* | Load a saved named preset from `~/.swarmdl_config.json` |
+| `--retry-failed` | `false` | Retry failed URLs saved in `<output>/failed_urls.txt` |
 
 ## Output Structure
 

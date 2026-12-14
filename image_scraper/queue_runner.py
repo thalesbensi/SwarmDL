@@ -53,6 +53,27 @@ def load_urls_from_file(path: Path) -> list[str]:
     return parse_urls_from_text(content)
 
 
+def save_failed_urls(base_dir: Path, failed_urls: list[str]) -> Path | None:
+    """Save failed URLs to base_dir/failed_urls.txt, or remove it if none failed."""
+    failed_path = base_dir / "failed_urls.txt"
+    unique_failed = list(dict.fromkeys(u.strip() for u in failed_urls if u.strip()))
+    if not unique_failed:
+        failed_path.unlink(missing_ok=True)
+        return None
+    base_dir.mkdir(parents=True, exist_ok=True)
+    header = "# Failed URLs from last SwarmDL run — retry with: swarmdl --retry-failed\n"
+    failed_path.write_text(header + "\n".join(unique_failed) + "\n", encoding="utf-8")
+    return failed_path
+
+
+def load_failed_urls(base_dir: Path) -> list[str]:
+    """Load failed URLs from base_dir/failed_urls.txt if it exists."""
+    failed_path = base_dir / "failed_urls.txt"
+    if not failed_path.is_file():
+        return []
+    return load_urls_from_file(failed_path)
+
+
 def prepare_url_queue(raw_urls: list[str]) -> tuple[list[str], list[tuple[str, str]]]:
     """Normalize and deduplicate raw URLs, returning (valid_urls, invalid_entries)."""
     valid: list[str] = []
