@@ -72,8 +72,8 @@ def _log(target_console: Console, level: str, style: str, message: str, *, prefi
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="scraper",
-        description="Terminal-based image & video scraper that saves media per URL into gallerie/.",
+        prog="swarmdl",
+        description="SwarmDL — terminal-based image & video scraper that saves media per URL into gallerie/.",
     )
     parser.add_argument(
         "urls",
@@ -591,7 +591,7 @@ def _read_bulk_interactive_urls() -> list[str]:
 async def _run_interactive(args: argparse.Namespace) -> int:
     console.print(
         Panel.fit(
-            "[bold cyan]Image & Video Scraper[/bold cyan]\n"
+            "[bold cyan]SwarmDL[/bold cyan] [dim]— Image & Video Scraper[/dim]\n"
             f"Saves each URL's images and videos into its own folder inside [bold]{args.output}/[/bold].\n"
             f"Bulk workers: [bold]{args.workers}[/bold]  |  Media mode: [bold]{args.media}[/bold]\n\n"
             "[dim]Commands:[/dim]\n"

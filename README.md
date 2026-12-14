@@ -1,6 +1,6 @@
-# Media Web Scrapper
+# SwarmDL
 
-A terminal-based Python **image and video scraper** powered by **Playwright**, **httpx**, **Rich**, and **yt-dlp**. Give it a URL and it renders the page in headless Chromium (handling JavaScript-heavy and lazy-loaded sites), extracts images, videos, and streams, and downloads everything into its own per-URL folder inside `gallerie/`.
+A terminal-based Python **image and video scraper** powered by **Playwright**, **httpx**, **Rich**, and **yt-dlp**. Give it one or many URLs and SwarmDL renders pages in headless Chromium with concurrent workers, extracts images, videos, and streams, and downloads everything into its own per-URL folder inside `gallerie/`.
 
 ## Features
 
@@ -14,7 +14,7 @@ A terminal-based Python **image and video scraper** powered by **Playwright**, *
   - **Streams & platforms**: HLS (`.m3u8`), DASH (`.mpd`), and supported `yt-dlp` platforms (YouTube, Vimeo, Reddit, TikTok, etc.), automatically using Playwright's bundled `ffmpeg` when available.
 - **Live log feedback & progress bar**: timestamped `[INFO]`, `[FOUND]`, `[SAVED]`, `[DUP]`, `[SKIP]`, and `[FAIL]` logs above a live progress bar with real-time counters and a final summary table.
 - **Smart downloading**: reuses browser cookies and `Referer`, streams large video files to disk, detects file extensions from headers/magic bytes, and skips duplicate files via SHA-256 hashing.
-- **Windows quick launcher**: includes `scraper.bat` for double-click or terminal use with UTF-8 output enabled.
+- **Windows quick launcher**: includes `swarmdl.bat` for double-click or terminal use with UTF-8 output enabled.
 
 ## Requirements
 
@@ -39,16 +39,16 @@ A terminal-based Python **image and video scraper** powered by **Playwright**, *
 
 ## Usage
 
-### Windows batch launcher (`scraper.bat`)
+### Windows batch launcher (`swarmdl.bat`)
 
-Double-click `scraper.bat` to open interactive mode, or run it from PowerShell / Command Prompt with any options:
+Double-click `swarmdl.bat` to open interactive mode, or run it from PowerShell / Command Prompt with any options:
 
 ```powershell
-.\scraper.bat
-.\scraper.bat https://example.com
-.\scraper.bat https://site1.com https://site2.com https://site3.com --workers 3
-.\scraper.bat --file urls.txt --workers 4
-.\scraper.bat https://example.com --media videos --scrolls 10
+.\swarmdl.bat
+.\swarmdl.bat https://example.com
+.\swarmdl.bat https://site1.com https://site2.com https://site3.com --workers 3
+.\swarmdl.bat --file urls.txt --workers 4
+.\swarmdl.bat https://example.com --media videos --scrolls 10
 ```
 
 ### Bulk scraping (queue + multiple workers)
@@ -56,11 +56,11 @@ Double-click `scraper.bat` to open interactive mode, or run it from PowerShell /
 You can feed a batch of URLs in any of these ways:
 - **From a text file** (one or more URLs per line, `#` comments ignored):
   ```powershell
-  .\scraper.bat -f urls.txt -w 4
+  .\swarmdl.bat -f urls.txt -w 4
   ```
 - **Multiple CLI arguments**:
   ```powershell
-  .\scraper.bat https://site1.com https://site2.com https://site3.com -w 3
+  .\swarmdl.bat https://site1.com https://site2.com https://site3.com -w 3
   ```
 - **Inside interactive mode**:
   - Paste multiple URLs separated by spaces or commas on one line
@@ -83,16 +83,16 @@ You can feed a batch of URLs in any of these ways:
 **Examples**:
 ```powershell
 # Download only images and skip tiny icons (< 10 KB)
-.\scraper.bat https://example.com --media images --min-bytes 10240
+.\swarmdl.bat https://example.com --media images --min-bytes 10240
 
 # Download only videos with extra scrolling for lazy-loaded pages
-.\scraper.bat https://example.com --media videos --scrolls 10
+.\swarmdl.bat https://example.com --media videos --scrolls 10
 
 # Save to a custom output folder and watch the browser window
-.\scraper.bat https://example.com -o downloads --headed
+.\swarmdl.bat https://example.com -o downloads --headed
 
 # Hide per-file log lines and show only the progress bar and summary
-.\scraper.bat https://example.com --quiet
+.\swarmdl.bat https://example.com --quiet
 ```
 
 ### CLI Options
@@ -128,9 +128,9 @@ gallerie/
 ## Project Structure
 
 ```text
-media-web-scrapper/
+SwarmDL/
 ├── scraper.py              # CLI entry point
-├── scraper.bat             # Windows launcher (UTF-8 + venv)
+├── swarmdl.bat             # Windows launcher (UTF-8 + venv)
 ├── requirements.txt        # Python dependencies
 ├── image_scraper/
 │   ├── cli.py              # Interactive prompt, bulk CLI, live logs & summaries
