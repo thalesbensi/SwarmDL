@@ -1,0 +1,275 @@
+"""Playwright-based media extractor for static and JavaScript-heavy pages."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import unquote, urljoin, urlparse
+
+from playwright.async_api import Response, async_playwright
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+
+from .utils import (
+    KNOWN_VIDEO_EXTS,
+    VIDEO_CONTENT_TYPE_TO_EXT,
+    is_stream_url,
+    pick_best_srcset_url,
+)
+
+EXTRACT_MEDIA_JS = r"""
+() => {
+  const results = [];
+  const push = (val, kind, source) => {
+    if (typeof val === "string") {
+      const trimmed = val.trim();
+      if (trimmed) results.push({ type: "url", value: trimmed, kind, source });
+    }
+  };
+
+  // 1. <img> elements (rendered src, srcset, and common lazy-loading attributes)
+  for (const img of document.querySelectorAll("img")) {
+    push(img.currentSrc, "image", "img");
+    push(img.getAttribute("src"), "image", "img");
+    for (const attr of ["data-src", "data-original", "data-lazy-src", "data-url", "data-image"]) {
+      push(img.getAttribute(attr), "image", "img");
+    }
+    for (const srcsetAttr of ["srcset", "data-srcset", "data-lazy-srcset"]) {
+      const srcset = img.getAttribute(srcsetAttr);
+      if (srcset) {
+        results.push({ type: "srcset", value: srcset, kind: "image", source: "img" });
+      }
+    }
+  }
+
+  // 2. <picture><source> elements
+  for (const source of document.querySelectorAll("picture source")) {
+    for (const srcsetAttr of ["srcset", "data-srcset"]) {
+      const srcset = source.getAttribute(srcsetAttr);
+      if (srcset) {
+        results.push({ type: "srcset", value: srcset, kind: "image", source: "picture" });
+      }
+    }
+  }
+
+  // 3. CSS background-image: url(...)
+  const urlRegex = /url\(\s*(['"]?)(.*?)\1\s*\)/gi;
+  for (const el of document.querySelectorAll("*")) {
+    const bg = window.getComputedStyle(el).backgroundImage;
+    if (!bg || bg === "none") continue;
+    let match;
+    while ((match = urlRegex.exec(bg)) !== null) {
+      push(match[2], "image", "css");
+    }
+  }
+
+  // 4. Open Graph / Twitter meta images
+  for (const meta of document.querySelectorAll(
+    'meta[property="og:image"], meta[property="og:image:url"], meta[name="twitter:image"], meta[name="twitter:image:src"]'
+  )) {
+    push(meta.getAttribute("content"), "image", "meta");
+  }
+
+  // 5. <video> and <video><source> elements
+  for (const video of document.querySelectorAll("video")) {
+    push(video.currentSrc, "video", "video");
+    push(video.getAttribute("src"), "video", "video");
+    for (const attr of ["data-src", "data-video-src", "data-url"]) {
+      push(video.getAttribute(attr), "video", "video");
+    }
+    push(video.getAttribute("poster"), "image", "img");
+    for (const source of video.querySelectorAll("source")) {
+      push(source.getAttribute("src"), "video", "video");
+      push(source.getAttribute("data-src"), "video", "video");
+    }
+  }
+
+  // 6. Open Graph / Twitter meta videos
+  for (const meta of document.querySelectorAll(
+    'meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"], meta[name="twitter:player:stream"]'
+  )) {
+    push(meta.getAttribute("content"), "video", "video");
+  }
+
+  return results;
+}
+"""
+
+
+@dataclass
+class ExtractionResult:
+    page_url: str
+    image_urls: list[str]
+    video_urls: list[str] = field(default_factory=list)
+    cookies: dict[str, str] = field(default_factory=dict)
+    user_agent: str = ""
+    source_counts: dict[str, int] = field(default_factory=dict)
+
+
+def _resolve_candidate(raw_val: str, final_url: str, *, allow_data: bool) -> str | None:
+    val = raw_val.strip()
+    if not val:
+        return None
+    if val.startswith("data:image/"):
+        return val if allow_data else None
+    if val.startswith(("http://", "https://")):
+        return val.split("#", 1)[0]
+    if val.startswith("//"):
+        scheme = final_url.split("://", 1)[0] if "://" in final_url else "https"
+        return f"{scheme}:{val}".split("#", 1)[0]
+    if val.startswith(("javascript:", "blob:", "about:", "#", "data:")):
+        return None
+    return urljoin(final_url, val).split("#", 1)[0]
+
+
+async def extract_media_from_url(
+    url: str,
+    *,
+    scroll_passes: int = 5,
+    scroll_delay_ms: int = 800,
+    timeout_ms: int = 30_000,
+    headed: bool = False,
+    status_callback: Callable[[str], None] | None = None,
+) -> ExtractionResult:
+    """Render a page in Chromium, scroll to trigger lazy loading, and collect image & video URLs."""
+
+    def notify(msg: str) -> None:
+        if status_callback:
+            status_callback(msg)
+
+    network_video_items: list[tuple[str, str]] = []
+
+    def on_response(response: Response) -> None:
+        try:
+            resp_url = response.url
+            if not resp_url.startswith(("http://", "https://")):
+                return
+            ctype = (response.headers.get("content-type") or "").split(";")[0].strip().lower()
+            if is_stream_url(resp_url, ctype):
+                network_video_items.append((resp_url, "stream"))
+                return
+            url_ext = Path(unquote(urlparse(resp_url).path)).suffix.lower()
+            if ctype in VIDEO_CONTENT_TYPE_TO_EXT or ctype.startswith("video/") or url_ext in KNOWN_VIDEO_EXTS:
+                network_video_items.append((resp_url, "video"))
+        except Exception:
+            pass
+
+    async with async_playwright() as p:
+        notify("Launching headless Chromium...")
+        browser = await p.chromium.launch(headless=not headed)
+        context = await browser.new_context(
+            viewport={"width": 1440, "height": 900},
+            ignore_https_errors=True,
+        )
+        page = await context.new_page()
+        page.on("response", on_response)
+
+        try:
+            notify(f"Loading {url}...")
+            await page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+            notify(f"Page loaded: {page.url}")
+
+            # Wait briefly for initial dynamic content / XHR requests
+            try:
+                await page.wait_for_load_state("networkidle", timeout=min(timeout_ms, 8000))
+            except PlaywrightTimeoutError:
+                notify("Network still active; continuing after initial wait...")
+
+            # Auto-scroll to trigger IntersectionObserver & lazy-loaded galleries
+            if scroll_passes > 0:
+                last_height = await page.evaluate("() => document.body ? document.body.scrollHeight : 0")
+                for i in range(scroll_passes):
+                    notify(f"Scrolling page ({i + 1}/{scroll_passes}, height: {last_height}px)...")
+                    await page.evaluate("() => window.scrollBy(0, Math.floor(window.innerHeight * 0.9))")
+                    await asyncio.sleep(scroll_delay_ms / 1000.0)
+                    new_height = await page.evaluate("() => document.body ? document.body.scrollHeight : 0")
+                    at_bottom = await page.evaluate(
+                        "() => (window.innerHeight + window.scrollY) >= (document.body ? document.body.scrollHeight : 0) - 5"
+                    )
+                    if at_bottom and new_height == last_height and i >= 1:
+                        notify("Reached bottom of page.")
+                        break
+                    last_height = new_height
+
+                # Scroll back to top and wait briefly for any triggered network media
+                await page.evaluate("() => window.scrollTo(0, 0)")
+                try:
+                    await page.wait_for_load_state("networkidle", timeout=3000)
+                except PlaywrightTimeoutError:
+                    pass
+
+            notify("Scanning DOM for image and video sources...")
+            raw_items: list[Any] = await page.evaluate(EXTRACT_MEDIA_JS)
+            final_url = page.url
+            user_agent = await page.evaluate("() => navigator.userAgent")
+            raw_cookies = await context.cookies()
+            cookies = {c["name"]: c["value"] for c in raw_cookies}
+        finally:
+            await browser.close()
+
+    # Resolve, normalize, and deduplicate while preserving order
+    seen_images: set[str] = set()
+    seen_videos: set[str] = set()
+    image_urls: list[str] = []
+    video_urls: list[str] = []
+    source_counts: dict[str, int] = {
+        "img": 0,
+        "picture": 0,
+        "css": 0,
+        "meta": 0,
+        "video": 0,
+        "stream": 0,
+    }
+
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        item_type = item.get("type")
+        raw_val = str(item.get("value", "")).strip()
+        kind = str(item.get("kind", "image"))
+        source = str(item.get("source", "img"))
+
+        candidate: str | None = None
+        if item_type == "srcset":
+            candidate = pick_best_srcset_url(raw_val, base_url=final_url)
+            if candidate and not candidate.startswith("data:"):
+                candidate = candidate.split("#", 1)[0]
+        elif item_type == "url":
+            candidate = _resolve_candidate(raw_val, final_url, allow_data=(kind == "image"))
+
+        if not candidate:
+            continue
+
+        if kind == "video":
+            if candidate not in seen_videos:
+                seen_videos.add(candidate)
+                video_urls.append(candidate)
+                bucket = "stream" if is_stream_url(candidate) else "video"
+                source_counts[bucket] = source_counts.get(bucket, 0) + 1
+        else:
+            if candidate not in seen_images:
+                seen_images.add(candidate)
+                image_urls.append(candidate)
+                source_counts[source] = source_counts.get(source, 0) + 1
+
+    # Merge network-intercepted videos and streams
+    for net_url, bucket in network_video_items:
+        resolved = net_url.split("#", 1)[0]
+        if resolved not in seen_videos:
+            seen_videos.add(resolved)
+            video_urls.append(resolved)
+            source_counts[bucket] = source_counts.get(bucket, 0) + 1
+
+    return ExtractionResult(
+        page_url=final_url,
+        image_urls=image_urls,
+        video_urls=video_urls,
+        cookies=cookies,
+        user_agent=user_agent,
+        source_counts=source_counts,
+    )
+
+
+# Backwards-compatible alias
+extract_images_from_url = extract_media_from_url

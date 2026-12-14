@@ -1,0 +1,191 @@
+"""Unit and end-to-end tests for the terminal image scraper."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from image_scraper.cli import build_parser, scrape_single_url
+from image_scraper.downloader import has_ytdlp_extractor
+from image_scraper.utils import (
+    decode_data_uri,
+    detect_image_extension,
+    detect_video_extension,
+    is_stream_url,
+    normalize_url,
+    pick_best_srcset_url,
+    url_to_folder_name,
+)
+
+# Minimal valid 1x1 PNG bytes
+PNG_1X1 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8b0AAAAASUVORK5CYII="
+)
+# Distinct 1x1 PNG (red pixel)
+PNG_RED = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+# Minimal valid 1x1 GIF
+GIF_1X1 = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+# Minimal SVG
+SVG_SAMPLE = b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="blue"/></svg>'
+# Minimal MP4 ftyp box header (valid ISO BMFF signature)
+MP4_SAMPLE = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
+
+
+class UtilsTests(unittest.TestCase):
+    def test_normalize_url(self) -> None:
+        self.assertEqual(normalize_url("example.com/gallery"), "https://example.com/gallery")
+        self.assertEqual(normalize_url("http://127.0.0.1:8080/test"), "http://127.0.0.1:8080/test")
+        with self.assertRaises(ValueError):
+            normalize_url("")
+        with self.assertRaises(ValueError):
+            normalize_url("ftp://example.com/img.png")
+
+    def test_url_to_folder_name_unique_and_safe(self) -> None:
+        root = url_to_folder_name("https://www.example.com/")
+        self.assertEqual(root, "example.com")
+
+        p1 = url_to_folder_name("https://example.com/gallery/cats?page=1")
+        p2 = url_to_folder_name("https://example.com/gallery/cats?page=2")
+        self.assertNotEqual(p1, p2)
+        for ch in '<>:"/\\|?*':
+            self.assertNotIn(ch, p1)
+            self.assertNotIn(ch, p2)
+
+    def test_pick_best_srcset_url(self) -> None:
+        srcset = "/img-small.jpg 400w, /img-large.jpg 1200w, /img-med.jpg 800w"
+        best = pick_best_srcset_url(srcset, base_url="https://example.com/page")
+        self.assertEqual(best, "https://example.com/img-large.jpg")
+
+    def test_detect_image_extension(self) -> None:
+        self.assertEqual(detect_image_extension("image/png", "https://x.test/a", PNG_1X1), ".png")
+        self.assertEqual(detect_image_extension(None, "https://x.test/noext", GIF_1X1), ".gif")
+        self.assertEqual(detect_image_extension("application/octet-stream", "https://x.test/a", SVG_SAMPLE), ".svg")
+        self.assertIsNone(detect_image_extension("text/html", "https://x.test/a.png", b"<html>error</html>"))
+        self.assertIsNone(detect_image_extension("image/png", "https://x.test/a.png", b"<!DOCTYPE html><html>404</html>"))
+
+    def test_decode_data_uri(self) -> None:
+        uri = "data:image/png;base64," + base64.b64encode(PNG_1X1).decode("ascii")
+        decoded = decode_data_uri(uri)
+        self.assertIsNotNone(decoded)
+        raw, ext = decoded  # type: ignore[misc]
+        self.assertEqual(raw, PNG_1X1)
+        self.assertEqual(ext, ".png")
+
+    def test_detect_video_and_stream(self) -> None:
+        self.assertEqual(detect_video_extension("video/mp4", "https://x.test/v", MP4_SAMPLE), ".mp4")
+        self.assertEqual(detect_video_extension(None, "https://x.test/noext", MP4_SAMPLE), ".mp4")
+        self.assertIsNone(detect_video_extension("text/html", "https://x.test/v.mp4", b"<html>404</html>"))
+        self.assertTrue(is_stream_url("https://cdn.example.com/live/master.m3u8"))
+        self.assertTrue(is_stream_url("https://cdn.example.com/stream", "application/vnd.apple.mpegurl"))
+        self.assertFalse(is_stream_url("https://cdn.example.com/clip.mp4", "video/mp4"))
+        self.assertTrue(has_ytdlp_extractor("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+        self.assertFalse(has_ytdlp_extractor("https://example.com/regular-page"))
+
+
+class _MockGalleryHandler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        return  # Keep test output quiet
+
+    def do_GET(self) -> None:  # noqa: N802
+        inline_uri = "data:image/png;base64," + base64.b64encode(PNG_RED).decode("ascii")
+        if self.path == "/gallery-a":
+            html = f"""<!doctype html>
+            <html>
+              <head>
+                <style>
+                  .hero {{ width: 50px; height: 50px; background-image: url('/assets/bg.svg'); }}
+                </style>
+              </head>
+              <body>
+                <img src="/assets/photo.png" alt="static" />
+                <img src="/assets/photo-copy.png" alt="duplicate bytes" />
+                <img src="{inline_uri}" alt="inline" />
+                <div class="hero"></div>
+                <video controls>
+                  <source src="/assets/clip.mp4" type="video/mp4" />
+                </video>
+                <div id="dynamic"></div>
+                <script>
+                  const img = document.createElement('img');
+                  img.src = '/assets/dynamic.gif';
+                  document.getElementById('dynamic').appendChild(img);
+                </script>
+              </body>
+            </html>""".encode("utf-8")
+            self._send(200, "text/html; charset=utf-8", html)
+        elif self.path == "/gallery-b":
+            html = b"""<!doctype html>
+            <html><body><img src="/assets/photo.png" /></body></html>"""
+            self._send(200, "text/html; charset=utf-8", html)
+        elif self.path in {"/assets/photo.png", "/assets/photo-copy.png"}:
+            self._send(200, "image/png", PNG_1X1)
+        elif self.path == "/assets/dynamic.gif":
+            self._send(200, "image/gif", GIF_1X1)
+        elif self.path == "/assets/bg.svg":
+            self._send(200, "image/svg+xml", SVG_SAMPLE)
+        elif self.path == "/assets/clip.mp4":
+            self._send(200, "video/mp4", MP4_SAMPLE)
+        else:
+            self._send(404, "text/html", b"<html>Not Found</html>")
+
+    def _send(self, code: int, content_type: str, body: bytes) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class EndToEndScraperTests(unittest.TestCase):
+    def test_scrape_two_urls_into_separate_gallerie_folders(self) -> None:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _MockGalleryHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                gallerie_dir = Path(tmp) / "gallerie"
+                parser = build_parser()
+                args = parser.parse_args(["--output", str(gallerie_dir), "--scrolls", "1"])
+
+                url_a = f"http://127.0.0.1:{port}/gallery-a"
+                url_b = f"http://127.0.0.1:{port}/gallery-b"
+
+                rc_a = asyncio.run(scrape_single_url(url_a, args))
+                rc_b = asyncio.run(scrape_single_url(url_b, args))
+
+                self.assertEqual(rc_a, 0)
+                self.assertEqual(rc_b, 0)
+
+                subfolders = sorted(p for p in gallerie_dir.iterdir() if p.is_dir())
+                self.assertEqual(len(subfolders), 2)
+
+                folder_a = gallerie_dir / url_to_folder_name(url_a)
+                folder_b = gallerie_dir / url_to_folder_name(url_b)
+
+                files_a = list(folder_a.iterdir())
+                files_b = list(folder_b.iterdir())
+
+                # gallery-a has 4 unique images + 1 video: photo.png, inline red png, dynamic.gif, bg.svg, clip.mp4
+                # (photo-copy.png has identical bytes to photo.png and is deduplicated)
+                self.assertEqual(len(files_a), 5)
+                self.assertEqual({f.suffix for f in files_a}, {".png", ".gif", ".svg", ".mp4"})
+
+                # gallery-b has 1 image: photo.png
+                self.assertEqual(len(files_b), 1)
+                self.assertEqual(files_b[0].suffix, ".png")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()
