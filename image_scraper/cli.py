@@ -73,6 +73,7 @@ from .web_ui import run_web_ui
 
 console = Console()
 _LAST_SAVED_FOLDER: Path | None = None
+DEFAULT_GALLERIE_DIR = Path(__file__).resolve().parent.parent / "gallerie"
 
 
 def open_path_in_os(target: Path) -> None:
@@ -155,8 +156,8 @@ def build_parser() -> argparse.ArgumentParser:
         "-o",
         "--output",
         type=Path,
-        default=Path("gallerie"),
-        help="Base output directory (default: gallerie).",
+        default=DEFAULT_GALLERIE_DIR,
+        help=f"Base output directory (default: {DEFAULT_GALLERIE_DIR}).",
     )
     parser.add_argument(
         "--media",
