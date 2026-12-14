@@ -47,6 +47,7 @@ from .extractor import extract_media_from_url
 from .gallery_index import (
     build_gallery_index,
     collect_gallery_stats,
+    dedupe_gallery,
     get_scraped_urls,
     update_manifest,
 )
@@ -289,6 +290,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--skip-existing",
         action="store_true",
         help="Skip URLs already recorded in <output>/manifest.json whose folders still exist.",
+    )
+    parser.add_argument(
+        "--dedupe",
+        action="store_true",
+        help="Scan all folders in <output>/ and remove cross-folder duplicate media (use with --dry-run to preview).",
     )
     return parser
 
@@ -1064,6 +1070,50 @@ def apply_interactive_setting(args: argparse.Namespace, key: str, raw_value: str
     )
 
 
+def _run_dedupe_command(base_dir: Path, *, dry_run: bool = False, interactive: bool = False) -> None:
+    if interactive and not dry_run:
+        dups, reclaimed = dedupe_gallery(base_dir, dry_run=True)
+        if not dups:
+            console.print(f"[green]No cross-folder duplicates found in {escape(str(base_dir))}.[/green]")
+            return
+        console.print(
+            f"Found [bold yellow]{len(dups)}[/bold yellow] duplicate file(s) across folders "
+            f"([bold]{_format_bytes(reclaimed)}[/bold] reclaimable):"
+        )
+        for dup, orig in dups[:15]:
+            console.print(
+                f"  [yellow]DUP[/yellow] {escape(str(dup.relative_to(base_dir)))} "
+                f"[dim](same as {escape(str(orig.relative_to(base_dir)))})[/dim]"
+            )
+        if len(dups) > 15:
+            console.print(f"  [dim]... and {len(dups) - 15} more[/dim]")
+        confirm = Prompt.ask("Delete these duplicate files?", choices=["y", "n"], default="n")
+        if confirm.lower() != "y":
+            console.print("[dim]Dedupe cancelled.[/dim]")
+            return
+        removed, freed = dedupe_gallery(base_dir, dry_run=False)
+        console.print(
+            f"[bold green]Removed {len(removed)} duplicate(s)[/bold green], "
+            f"freed [bold]{_format_bytes(freed)}[/bold]."
+        )
+        return
+
+    dups, reclaimed = dedupe_gallery(base_dir, dry_run=dry_run)
+    if not dups:
+        console.print(f"[green]No cross-folder duplicates found in {escape(str(base_dir))}.[/green]")
+        return
+    if dry_run:
+        console.print(
+            f"[cyan][DRY-RUN][/cyan] Would remove [bold yellow]{len(dups)}[/bold yellow] duplicate(s) "
+            f"and free [bold]{_format_bytes(reclaimed)}[/bold]."
+        )
+    else:
+        console.print(
+            f"[bold green]Removed {len(dups)} duplicate(s)[/bold green], "
+            f"freed [bold]{_format_bytes(reclaimed)}[/bold]."
+        )
+
+
 def _print_gallery_stats(base_dir: Path) -> None:
     rows = collect_gallery_stats(base_dir)
     if not rows:
@@ -1159,7 +1209,7 @@ async def _run_interactive(args: argparse.Namespace) -> int:
             "  • Type [bold]config[/bold] to view all current settings\n"
             "  • Type [bold]set <option> <value>[/bold] to change any setting live (e.g. [dim]set pages 3[/dim], [dim]set convert jpg[/dim])\n"
             "  • Type [bold]save[/bold] / [bold]reset[/bold] or [bold]preset save|load|list|delete <name>[/bold] to manage presets\n"
-            "  • Type [bold]index[/bold], [bold]open[/bold] (gallery in browser), [bold]open-last[/bold], [bold]list[/bold]/[bold]stats[/bold], or [bold]zip [folder][/bold]\n"
+            "  • Type [bold]index[/bold], [bold]open[/bold] (gallery in browser), [bold]open-last[/bold], [bold]list[/bold]/[bold]stats[/bold], [bold]dedupe[/bold], or [bold]zip [folder][/bold]\n"
             "  • Type [bold]q[/bold] or press [bold]Ctrl+C[/bold] to exit",
             border_style="cyan",
         )
@@ -1301,6 +1351,16 @@ async def _run_interactive(args: argparse.Namespace) -> int:
             _print_gallery_stats(args.output)
             continue
 
+        if lower == "dedupe" or lower.startswith("dedupe "):
+            arg_tail = lower[6:].strip()
+            if arg_tail in {"--yes", "-y", "apply"}:
+                _run_dedupe_command(args.output, dry_run=False, interactive=False)
+            elif arg_tail in {"--dry-run", "dry-run", "preview"}:
+                _run_dedupe_command(args.output, dry_run=True, interactive=False)
+            else:
+                _run_dedupe_command(args.output, dry_run=getattr(args, "dry_run", False), interactive=True)
+            continue
+
         if lower == "zip" or lower.startswith("zip "):
             target_arg = raw_input[3:].strip().strip('"').strip("'")
             if target_arg:
@@ -1384,6 +1444,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if getattr(args, "stats", False):
         _print_gallery_stats(args.output)
+        return 0
+
+    if getattr(args, "dedupe", False):
+        _run_dedupe_command(args.output, dry_run=getattr(args, "dry_run", False), interactive=False)
         return 0
 
     collected_urls: list[str] = []

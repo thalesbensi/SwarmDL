@@ -27,7 +27,12 @@ from image_scraper.config_store import (
     save_preset,
 )
 from image_scraper.downloader import has_ytdlp_extractor
-from image_scraper.gallery_index import collect_gallery_stats, get_scraped_urls, update_manifest
+from image_scraper.gallery_index import (
+    collect_gallery_stats,
+    dedupe_gallery,
+    get_scraped_urls,
+    update_manifest,
+)
 from image_scraper.queue_runner import (
     load_failed_urls,
     load_urls_from_file,
@@ -341,6 +346,30 @@ class UtilsTests(unittest.TestCase):
         args = parser.parse_args([])
         apply_interactive_setting(args, "skip-existing", "on")
         self.assertTrue(args.skip_existing)
+
+    def test_cross_folder_dedupe(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "gallerie"
+            fa = base / "folder_a"
+            fb = base / "folder_b"
+            fa.mkdir(parents=True)
+            fb.mkdir(parents=True)
+            (fa / "img1.png").write_bytes(PNG_1X1)
+            (fb / "img1_copy.png").write_bytes(PNG_1X1)
+            (fb / "unique.png").write_bytes(PNG_RED)
+
+            # Dry run finds duplicate without deleting
+            dups, reclaimed = dedupe_gallery(base, dry_run=True)
+            self.assertEqual(len(dups), 1)
+            self.assertEqual(reclaimed, len(PNG_1X1))
+            self.assertTrue((fb / "img1_copy.png").is_file())
+
+            # Real run deletes only the duplicate
+            dups2, _ = dedupe_gallery(base, dry_run=False)
+            self.assertEqual(len(dups2), 1)
+            self.assertTrue((fa / "img1.png").is_file())
+            self.assertFalse((fb / "img1_copy.png").is_file())
+            self.assertTrue((fb / "unique.png").is_file())
 
 
 class _MockGalleryHandler(BaseHTTPRequestHandler):

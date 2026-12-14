@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 from datetime import datetime, timezone
@@ -112,6 +113,54 @@ def collect_gallery_stats(base_dir: Path) -> list[dict[str, object]]:
             }
         )
     return rows
+
+
+def _sha256_file(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def dedupe_gallery(
+    base_dir: Path,
+    *,
+    dry_run: bool = False,
+) -> tuple[list[tuple[Path, Path]], int]:
+    """Find (and optionally delete) duplicate media files across all folders in base_dir.
+
+    Returns ``(duplicates, bytes_reclaimed)`` where each item is ``(duplicate_path, kept_original_path)``.
+    """
+    if not base_dir.is_dir():
+        return [], 0
+
+    seen: dict[str, Path] = {}
+    duplicates: list[tuple[Path, Path]] = []
+    bytes_reclaimed = 0
+
+    media_exts = KNOWN_IMAGE_EXTS | KNOWN_VIDEO_EXTS
+    for subdir in sorted((p for p in base_dir.iterdir() if p.is_dir()), key=lambda p: p.name.lower()):
+        for file_path in sorted((f for f in subdir.iterdir() if f.is_file()), key=lambda f: f.name.lower()):
+            if file_path.suffix.lower() not in media_exts:
+                continue
+            digest = _sha256_file(file_path)
+            if digest in seen:
+                size = file_path.stat().st_size
+                duplicates.append((file_path, seen[digest]))
+                bytes_reclaimed += size
+                if not dry_run:
+                    file_path.unlink(missing_ok=True)
+            else:
+                seen[digest] = file_path
+
+    if duplicates and not dry_run and (base_dir / "index.html").is_file():
+        build_gallery_index(base_dir)
+
+    return duplicates, bytes_reclaimed
 
 
 def build_gallery_index(base_dir: Path) -> Path:

@@ -83,7 +83,7 @@ You can feed a batch of URLs in any of these ways:
   - Type `config` to view all current session settings
   - Type `set <option> <value>` to change any setting on the fly (e.g., `set workers 5`, `set pages 3`, `set min-width 800`, `set formats jpg,png`, `set convert jpg`, `set cookies cookies.txt`, `set media videos`, `set index off`)
   - Type `save` / `reset` to persist or clear default settings, or `preset save|load|list|delete <name>` to manage named presets
-  - Type `index` to rebuild `gallerie/index.html` on demand, `open` to launch it in your browser, `open-last` to open the last downloaded folder, `list`/`stats` to inspect downloaded folders and disk usage, or `zip [folder]` to pack a folder into a `.zip` archive
+  - Type `index` to rebuild `gallerie/index.html` on demand, `open` to launch it in your browser, `open-last` to open the last downloaded folder, `list`/`stats` to inspect downloaded folders and disk usage, `dedupe` to clean cross-folder duplicates, or `zip [folder]` to pack a folder into a `.zip` archive
 
 ### Python CLI (`scraper.py`)
 
@@ -144,6 +144,7 @@ You can feed a batch of URLs in any of these ways:
 | `--zip` | `false` | Pack each scraped folder into a `.zip` archive inside `<output>/` |
 | `--stats` | `false` | Display a table of downloaded folders, counts, and disk usage, then exit |
 | `--skip-existing` | `false` | Skip URLs already recorded in `<output>/manifest.json` whose folders still exist |
+| `--dedupe` | `false` | Scan all folders in `<output>/` and remove cross-folder duplicate media (combine with `--dry-run` to preview) |
 
 ## Output Structure
 
