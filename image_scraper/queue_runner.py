@@ -141,6 +141,7 @@ async def run_bulk_queue(
     allowed_formats: set[str] | None = None,
     convert_to: str | None = None,
     sequential: bool = False,
+    smart_filter: bool = False,
     timeout_ms: int = 30_000,
     headed: bool = False,
     cookies_file: Path | None = None,
@@ -220,6 +221,7 @@ async def run_bulk_queue(
                             cookies_file=cookies_file,
                             user_agent=user_agent,
                             extra_headers=extra_headers,
+                            smart_filter=smart_filter,
                             status_callback=(
                                 (lambda msg, _wid=worker_id, _u=url: on_worker_status(_wid, _u, msg))
                                 if on_worker_status
@@ -276,6 +278,7 @@ async def run_bulk_queue(
                                     allowed_formats=allowed_formats,
                                     convert_to=convert_to,
                                     sequential=sequential,
+                                    smart_filter=smart_filter,
                                     proxy=proxy,
                                     extra_headers=extra_headers,
                                     delay_seconds=max(0.0, delay_seconds),

@@ -122,6 +122,7 @@ class WebJobManager:
         convert_raw = str(payload.get("convert", "") or "").strip().lower()
         convert_to = convert_raw if convert_raw in {"jpg", "png", "webp"} else None
         sequential = bool(payload.get("sequential", False))
+        smart_filter = bool(payload.get("smart_filter", False))
         zip_output = bool(payload.get("zip_output", False))
         proxy = str(payload.get("proxy", "") or "").strip() or None
 
@@ -192,6 +193,7 @@ class WebJobManager:
                         allowed_formats=allowed_formats,
                         convert_to=convert_to,
                         sequential=sequential,
+                        smart_filter=smart_filter,
                         proxy=proxy,
                         dry_run=dry_run,
                         delay_seconds=delay_seconds,
@@ -820,6 +822,7 @@ DASHBOARD_HTML = r"""<!doctype html>
           </label>
         </div>
         <div class="checks">
+          <label><input type="checkbox" id="opt-smart-filter" /> Smart filter (skip banners/icons/UI)</label>
           <label><input type="checkbox" id="opt-sequential" /> Sequential names (001.jpg)</label>
           <label><input type="checkbox" id="opt-zip" /> Auto-ZIP folders</label>
           <label><input type="checkbox" id="opt-skip" /> Skip already scraped</label>
@@ -944,6 +947,7 @@ DASHBOARD_HTML = r"""<!doctype html>
         delay: Number(document.getElementById("opt-delay").value || 0),
         proxy: document.getElementById("opt-proxy").value || null,
         sequential: document.getElementById("opt-sequential").checked,
+        smart_filter: document.getElementById("opt-smart-filter").checked,
         zip_output: document.getElementById("opt-zip").checked,
         skip_existing: document.getElementById("opt-skip").checked,
         dry_run: document.getElementById("opt-dry").checked,
@@ -969,6 +973,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       if (s.delay != null) document.getElementById("opt-delay").value = s.delay;
       document.getElementById("opt-proxy").value = s.proxy || "";
       document.getElementById("opt-sequential").checked = Boolean(s.sequential);
+      document.getElementById("opt-smart-filter").checked = Boolean(s.smart_filter);
       document.getElementById("opt-zip").checked = Boolean(s.zip_output);
       document.getElementById("opt-skip").checked = Boolean(s.skip_existing);
       document.getElementById("opt-dry").checked = Boolean(s.dry_run);
@@ -1053,6 +1058,7 @@ DASHBOARD_HTML = r"""<!doctype html>
         delay: Number(document.getElementById("opt-delay").value || 0),
         proxy: document.getElementById("opt-proxy").value,
         sequential: document.getElementById("opt-sequential").checked,
+        smart_filter: document.getElementById("opt-smart-filter").checked,
         zip_output: document.getElementById("opt-zip").checked,
         skip_existing: document.getElementById("opt-skip").checked,
         dry_run: document.getElementById("opt-dry").checked,

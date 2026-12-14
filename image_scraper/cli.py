@@ -207,6 +207,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Comma-separated allowed file extensions (e.g. 'jpg,png,webp,mp4').",
     )
     parser.add_argument(
+        "--smart-filter",
+        action="store_true",
+        help="Skip banners, icons, logos, tiny thumbnails, and nav/header/footer UI chrome.",
+    )
+    parser.add_argument(
         "--convert",
         choices=["jpg", "png", "webp"],
         default=None,
@@ -492,6 +497,7 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
                 proxy=getattr(args, "proxy", None),
                 user_agent=getattr(args, "user_agent", None),
                 extra_headers=extra_headers or None,
+                smart_filter=getattr(args, "smart_filter", False),
                 status_callback=on_status,
             )
     except Exception as exc:
@@ -629,6 +635,7 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
             allowed_formats=parse_allowed_formats(getattr(args, "formats", "")),
             convert_to=getattr(args, "convert", None),
             sequential=getattr(args, "sequential", False),
+            smart_filter=getattr(args, "smart_filter", False),
             proxy=getattr(args, "proxy", None),
             extra_headers=extra_headers or None,
             delay_seconds=max(0.0, float(getattr(args, "delay", 0.0))),
@@ -860,6 +867,7 @@ async def scrape_bulk_urls(raw_urls: list[str], args: argparse.Namespace) -> int
                 allowed_formats=parse_allowed_formats(getattr(args, "formats", "")),
                 convert_to=getattr(args, "convert", None),
                 sequential=getattr(args, "sequential", False),
+                smart_filter=getattr(args, "smart_filter", False),
                 timeout_ms=max(5, args.timeout) * 1000,
                 headed=args.headed,
                 cookies_file=getattr(args, "cookies", None),
@@ -1112,6 +1120,10 @@ def apply_interactive_setting(args: argparse.Namespace, key: str, raw_value: str
         args.skip_existing = _parse_bool(val_unquoted)
         return f"skip-existing = {'on' if args.skip_existing else 'off'}"
 
+    if opt == "smart-filter":
+        args.smart_filter = _parse_bool(val_unquoted)
+        return f"smart-filter = {'on' if args.smart_filter else 'off'}"
+
     if opt == "user-agent":
         if low in {"none", "null", "clear", "off", "-"}:
             args.user_agent = None
@@ -1257,6 +1269,7 @@ def _print_config(args: argparse.Namespace) -> None:
     table.add_row("delay", f"{getattr(args, 'delay', 0.0)}s", "set delay 1.5")
     table.add_row("zip", "on" if getattr(args, "zip_output", False) else "off", "set zip on | off")
     table.add_row("skip-existing", "on" if getattr(args, "skip_existing", False) else "off", "set skip-existing on | off")
+    table.add_row("smart-filter", "on" if getattr(args, "smart_filter", False) else "off", "set smart-filter on | off")
     table.add_row("user-agent", str(getattr(args, "user_agent", None) or "default"), "set user-agent Mozilla/5.0 ...")
     hdrs = getattr(args, "headers", None) or []
     table.add_row("headers", f"{len(hdrs)} set" if hdrs else "none", "set header X-Token: abc | none")

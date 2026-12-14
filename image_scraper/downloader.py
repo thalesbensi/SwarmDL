@@ -19,6 +19,7 @@ from .utils import (
     find_ffmpeg_path,
     get_image_dimensions,
     is_stream_url,
+    smart_filter_image_reason,
 )
 
 
@@ -127,6 +128,7 @@ async def download_media(
     allowed_formats: set[str] | None = None,
     convert_to: str | None = None,
     sequential: bool = False,
+    smart_filter: bool = False,
     proxy: str | None = None,
     extra_headers: dict[str, str] | None = None,
     delay_seconds: float = 0.0,
@@ -178,6 +180,12 @@ async def download_media(
         ) -> tuple[str, str | None, int | None, str | None]:
             nonlocal seq_counter
             size_bytes = len(data)
+            if smart_filter:
+                junk_reason = smart_filter_image_reason(url, ext, data)
+                if junk_reason:
+                    summary.skipped_filtered += 1
+                    return "skipped", None, size_bytes, junk_reason
+
             if allowed_formats and ext.lower() not in allowed_formats:
                 summary.skipped_filtered += 1
                 return "skipped", None, size_bytes, f"format {ext} excluded"

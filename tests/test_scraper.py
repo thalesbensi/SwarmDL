@@ -55,6 +55,7 @@ from image_scraper.utils import (
     parse_http_headers,
     parse_playwright_proxy,
     pick_best_srcset_url,
+    smart_filter_image_reason,
     url_to_folder_name,
     zip_folder,
 )
@@ -389,6 +390,30 @@ class UtilsTests(unittest.TestCase):
         self.assertEqual(args.headers, ["X-Test: ok"])
         apply_interactive_setting(args, "headers", "none")
         self.assertEqual(args.headers, [])
+
+    def test_smart_filter_heuristics(self) -> None:
+        import io
+        from PIL import Image
+
+        def make_png(w: int, h: int) -> bytes:
+            b = io.BytesIO()
+            Image.new("RGB", (w, h), color=(30, 140, 220)).save(b, format="PNG")
+            return b.getvalue()
+
+        photo_400x300 = make_png(400, 300)
+        banner_1200x150 = make_png(1200, 150)
+        icon_64x64 = make_png(64, 64)
+
+        self.assertIsNone(smart_filter_image_reason("https://site.test/photos/sunset.png", ".png", photo_400x300))
+        self.assertIsNotNone(smart_filter_image_reason("https://site.test/photos/wide.png", ".png", banner_1200x150))
+        self.assertIsNotNone(smart_filter_image_reason("https://site.test/photos/tiny.png", ".png", icon_64x64))
+        self.assertIsNotNone(smart_filter_image_reason("https://site.test/assets/site-logo.png", ".png", photo_400x300))
+        self.assertIsNotNone(smart_filter_image_reason("https://site.test/assets/ui.svg", ".svg", SVG_SAMPLE))
+
+        parser = build_parser()
+        args = parser.parse_args([])
+        apply_interactive_setting(args, "smart-filter", "on")
+        self.assertTrue(args.smart_filter)
 
 
 class _MockGalleryHandler(BaseHTTPRequestHandler):
@@ -1000,6 +1025,81 @@ class EndToEndScraperTests(unittest.TestCase):
         finally:
             gallery_server.shutdown()
             gallery_server.server_close()
+
+    def test_smart_filter_e2e(self) -> None:
+        import io
+        from PIL import Image
+
+        def make_png(w: int, h: int, color: tuple[int, int, int]) -> bytes:
+            b = io.BytesIO()
+            Image.new("RGB", (w, h), color=color).save(b, format="PNG")
+            return b.getvalue()
+
+        good_photo = make_png(400, 300, (10, 100, 200))
+        nav_photo = make_png(400, 300, (200, 100, 10))
+        banner = make_png(1200, 150, (50, 200, 50))
+        tiny_icon = make_png(64, 64, (150, 50, 150))
+        logo_big = make_png(400, 300, (80, 80, 80))
+
+        class _SmartHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+            def do_GET(self) -> None:  # noqa: N802
+                if self.path == "/smart":
+                    body = (
+                        b'<!doctype html><html><body>'
+                        b'<nav><img src="/nav-hero.png" /></nav>'
+                        b'<main>'
+                        b'  <img src="/real-photo.png" />'
+                        b'  <img src="/top-promo.png" />'
+                        b'  <img src="/tiny.png" />'
+                        b'  <img src="/company-logo.png" />'
+                        b'</main>'
+                        b'</body></html>'
+                    )
+                    self._send(200, "text/html", body)
+                elif self.path == "/nav-hero.png":
+                    self._send(200, "image/png", nav_photo)
+                elif self.path == "/real-photo.png":
+                    self._send(200, "image/png", good_photo)
+                elif self.path == "/top-promo.png":
+                    self._send(200, "image/png", banner)
+                elif self.path == "/tiny.png":
+                    self._send(200, "image/png", tiny_icon)
+                elif self.path == "/company-logo.png":
+                    self._send(200, "image/png", logo_big)
+                else:
+                    self._send(404, "text/plain", b"404")
+
+            def _send(self, code: int, ct: str, body: bytes) -> None:
+                self.send_response(code)
+                self.send_header("Content-Type", ct)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _SmartHandler)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                gallerie_dir = Path(tmp) / "gallerie"
+                parser = build_parser()
+                args = parser.parse_args(
+                    ["--output", str(gallerie_dir), "--scrolls", "0", "--smart-filter"]
+                )
+                url = f"http://127.0.0.1:{port}/smart"
+                rc = asyncio.run(scrape_single_url(url, args))
+                self.assertEqual(rc, 0)
+
+                saved = list((gallerie_dir / url_to_folder_name(url)).iterdir())
+                self.assertEqual(len(saved), 1)
+                self.assertEqual(saved[0].name, "real-photo.png")
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":

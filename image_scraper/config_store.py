@@ -36,6 +36,7 @@ SETTING_FIELDS = (
     "skip_existing",
     "user_agent",
     "headers",
+    "smart_filter",
 )
 
 

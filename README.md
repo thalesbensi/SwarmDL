@@ -15,7 +15,7 @@ A terminal-based Python **image and video scraper** powered by **Playwright**, *
   - **Direct videos**: `<video>`, `<video><source>`, `og:video` / `twitter:player:stream`, and network-intercepted `.mp4`, `.webm`, `.mov`, `.m4v`, `.ogv`, `.mkv`, `.avi` files.
   - **Streams & platforms**: HLS (`.m3u8`), DASH (`.mpd`), and supported `yt-dlp` platforms (YouTube, Vimeo, Reddit, TikTok, etc.), automatically using Playwright's bundled `ffmpeg` when available.
 - **Live log feedback & progress bar**: timestamped `[INFO]`, `[FOUND]`, `[SAVED]`, `[DUP]`, `[SKIP]`, and `[FAIL]` logs above a live progress bar with real-time counters and a final summary table.
-- **Smart downloading**: reuses browser cookies and `Referer`, streams large video files to disk, detects file extensions from headers/magic bytes, filters by resolution/format, auto-converts raster images, and skips duplicate files via SHA-256 hashing.
+- **Smart downloading & filtering**: reuses browser cookies and `Referer`, streams large video files to disk, detects file extensions from headers/magic bytes, filters by resolution/format or one-click `--smart-filter` (skips banners, icons, logos, tiny thumbnails, and `<nav>`/`<header>`/`<footer>`/`<aside>` UI chrome), auto-converts raster images, and skips duplicate files via SHA-256 hashing.
 - **Offline HTML gallery viewer**: automatically generates `gallerie/index.html` and `gallerie/manifest.json` so you can browse, search, and zoom all downloaded images and videos locally in your browser.
 - **Local Web UI dashboard (`--web`)**: launch a zero-dependency local browser dashboard (`http://127.0.0.1:8765`) to paste bulk URLs, configure options, monitor live worker logs/progress, dedupe, ZIP, and browse `gallerie/` in one place.
 - **Windows quick launcher**: includes `swarmdl.bat` for double-click or terminal use with UTF-8 output enabled.
@@ -71,8 +71,8 @@ swarmdl --web --port 9000
 You can also type `web` anytime inside interactive mode (press `Ctrl+C` to return to the terminal).
 
 The dashboard runs locally at `http://127.0.0.1:8765` and includes:
-- **Scrape & Queue tab**: paste single or bulk URLs, toggle filters/conversion/ZIP/dry-run/proxy, and watch live worker progress and color-coded logs.
-- **Gallery tab**: browse all downloaded folders with image lightbox zoom, inline video playback, storage stats, one-click ZIP creation/download, and cross-folder dedupe.
+- **Scrape & Queue tab**: paste single or bulk URLs, attach or drag-and-drop a `.txt` URL list, load/save shared presets, toggle Auto scroll, Smart Filter, conversion, ZIP, dry-run, or proxy, and watch live worker progress and color-coded logs.
+- **Gallery tab**: file-explorer directory sidebar + folder dropdown selector, sort (`Newest`, `Name`, `Largest`, `Most Media`) and thumbnail size (`Compact`, `Medium`, `Large`) controls, lightbox slideshow (`←`/`→`/`Esc`), inline video playback, **Open Folder** in File Explorer, **Create / Download ZIP**, **Delete** file/folder, and cross-folder **Dedupe**.
 
 ### Windows batch launcher (`swarmdl.bat`)
 
@@ -151,6 +151,7 @@ You can feed a batch of URLs in any of these ways:
 | `--min-width` | `0` | Skip images narrower than this width in pixels |
 | `--min-height` | `0` | Skip images shorter than this height in pixels |
 | `--formats` | *(all)* | Comma-separated allowed file extensions (e.g. `jpg,png,webp,mp4`) |
+| `--smart-filter` | `false` | Skip banners, skyscraper ads, icons, logos, tiny thumbnails, and nav/header/footer UI chrome |
 | `--convert` | *(none)* | Auto-convert downloaded raster images to `jpg`, `png`, or `webp` |
 | `--sequential` | `false` | Rename downloaded files sequentially (`001.jpg`, `002.png`, ...) |
 | `--timeout` | `30` | Page load timeout in seconds |

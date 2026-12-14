@@ -21,8 +21,14 @@ from .utils import (
 )
 
 EXTRACT_MEDIA_JS = r"""
-() => {
+(smartFilter) => {
   const results = [];
+  const isUiChrome = (el) => {
+    if (!smartFilter || !el || typeof el.closest !== "function") return false;
+    return Boolean(
+      el.closest('nav, header, footer, aside, [role="banner"], [role="navigation"], [role="complementary"]')
+    );
+  };
   const push = (val, kind, source) => {
     if (typeof val === "string") {
       const trimmed = val.trim();
@@ -32,6 +38,7 @@ EXTRACT_MEDIA_JS = r"""
 
   // 1. <img> elements (rendered src, srcset, and common lazy-loading attributes)
   for (const img of document.querySelectorAll("img")) {
+    if (isUiChrome(img)) continue;
     push(img.currentSrc, "image", "img");
     push(img.getAttribute("src"), "image", "img");
     for (const attr of ["data-src", "data-original", "data-lazy-src", "data-url", "data-image"]) {
@@ -47,6 +54,7 @@ EXTRACT_MEDIA_JS = r"""
 
   // 2. <picture><source> elements
   for (const source of document.querySelectorAll("picture source")) {
+    if (isUiChrome(source)) continue;
     for (const srcsetAttr of ["srcset", "data-srcset"]) {
       const srcset = source.getAttribute(srcsetAttr);
       if (srcset) {
@@ -58,6 +66,7 @@ EXTRACT_MEDIA_JS = r"""
   // 3. CSS background-image: url(...)
   const urlRegex = /url\(\s*(['"]?)(.*?)\1\s*\)/gi;
   for (const el of document.querySelectorAll("*")) {
+    if (isUiChrome(el)) continue;
     const bg = window.getComputedStyle(el).backgroundImage;
     if (!bg || bg === "none") continue;
     let match;
@@ -174,6 +183,7 @@ async def _extract_with_context(
     page_delay_seconds: float = 0.0,
     cookies_file: Path | None = None,
     extra_headers: dict[str, str] | None = None,
+    smart_filter: bool = False,
     close_context: bool = True,
     notify: Callable[[str], None],
 ) -> ExtractionResult:
@@ -288,7 +298,7 @@ async def _extract_with_context(
                     pass
 
             notify(f"{page_prefix}Scanning DOM for image and video sources...")
-            raw_items: list[Any] = await page.evaluate(EXTRACT_MEDIA_JS)
+            raw_items: list[Any] = await page.evaluate(EXTRACT_MEDIA_JS, smart_filter)
 
             for item in raw_items:
                 if not isinstance(item, dict):
@@ -373,6 +383,7 @@ async def _extract_with_browser(
     cookies_file: Path | None = None,
     user_agent: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    smart_filter: bool = False,
     notify: Callable[[str], None],
 ) -> ExtractionResult:
     ctx_kwargs: dict[str, Any] = {
@@ -395,6 +406,7 @@ async def _extract_with_browser(
         page_delay_seconds=page_delay_seconds,
         cookies_file=cookies_file,
         extra_headers=extra_headers,
+        smart_filter=smart_filter,
         close_context=True,
         notify=notify,
     )
@@ -416,6 +428,7 @@ async def extract_media_from_url(
     proxy: str | None = None,
     user_agent: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    smart_filter: bool = False,
     status_callback: Callable[[str], None] | None = None,
 ) -> ExtractionResult:
     """Render a page in Chromium, scroll to trigger lazy loading, and collect image & video URLs.
@@ -439,6 +452,7 @@ async def extract_media_from_url(
             page_delay_seconds=page_delay_seconds,
             cookies_file=cookies_file,
             extra_headers=extra_headers,
+            smart_filter=smart_filter,
             close_context=False,
             notify=notify,
         )
@@ -455,6 +469,7 @@ async def extract_media_from_url(
             cookies_file=cookies_file,
             user_agent=user_agent,
             extra_headers=extra_headers,
+            smart_filter=smart_filter,
             notify=notify,
         )
 
@@ -483,6 +498,7 @@ async def extract_media_from_url(
                 page_delay_seconds=page_delay_seconds,
                 cookies_file=cookies_file,
                 extra_headers=extra_headers,
+                smart_filter=smart_filter,
                 close_context=True,
                 notify=notify,
             )
@@ -501,6 +517,7 @@ async def extract_media_from_url(
                 cookies_file=cookies_file,
                 user_agent=user_agent,
                 extra_headers=extra_headers,
+                smart_filter=smart_filter,
                 notify=notify,
             )
         finally:

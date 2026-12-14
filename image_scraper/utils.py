@@ -552,3 +552,35 @@ def parse_http_headers(raw_headers: list[str] | None) -> dict[str, str]:
             raise ValueError(f"Header name cannot be empty in {entry!r}.")
         parsed[key] = value
     return parsed
+
+
+SMART_FILTER_JUNK_URL_RE = re.compile(
+    r"(?:^|[/_\-.])("
+    r"favicon|icons?|logos?|sprites?|avatars?|emojis?|badges?|banners?|"
+    r"ads?|advert|pixel|track(?:er|ing)|spinner|load(?:er|ing)|placeholder|btn|button"
+    r")(?:$|[/_\-.0-9])",
+    re.IGNORECASE,
+)
+
+
+def smart_filter_image_reason(url: str, ext: str, data: bytes) -> str | None:
+    """Return a skip reason if an image looks like UI chrome, an icon, or an ad banner, else None."""
+    low_ext = ext.lower()
+    if low_ext in {".ico", ".svg"}:
+        return f"smart-filter: UI format ({low_ext})"
+
+    if not url.startswith("data:"):
+        url_path = unquote(urlparse(url).path)
+        if SMART_FILTER_JUNK_URL_RE.search(url_path):
+            return "smart-filter: UI/icon/banner URL pattern"
+
+    dims = get_image_dimensions(data, low_ext)
+    if dims is not None:
+        w, h = dims
+        if w < 200 or h < 200 or (w * h) < 50_000:
+            return f"smart-filter: small image ({w}x{h})"
+        aspect = max(w / h, h / w) if w > 0 and h > 0 else 999.0
+        if aspect > 3.5:
+            return f"smart-filter: banner/skyscraper aspect ratio ({w}x{h})"
+
+    return None
