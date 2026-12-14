@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
+import subprocess
 import sys
+import webbrowser
 from datetime import datetime
 from pathlib import Path
 
@@ -53,6 +56,21 @@ from .queue_runner import (
 from .utils import normalize_url, parse_allowed_formats, url_to_folder_name
 
 console = Console()
+_LAST_SAVED_FOLDER: Path | None = None
+
+
+def open_path_in_os(target: Path) -> None:
+    """Open a file (e.g. index.html) or directory in the OS default browser/file manager."""
+    resolved = target.resolve()
+    if resolved.suffix.lower() in {".html", ".htm"}:
+        webbrowser.open(resolved.as_uri())
+        return
+    if sys.platform == "win32":
+        os.startfile(str(resolved))  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(resolved)])
+    else:
+        subprocess.Popen(["xdg-open", str(resolved)])
 
 
 def _timestamp() -> str:
@@ -460,6 +478,10 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
             progress_callback=on_progress,
         )
 
+    global _LAST_SAVED_FOLDER
+    if summary.saved > 0:
+        _LAST_SAVED_FOLDER = dest_dir
+
     if summary.saved > 0 and not getattr(args, "no_index", False):
         update_manifest(
             args.output,
@@ -656,6 +678,11 @@ async def scrape_bulk_urls(raw_urls: list[str], args: argparse.Namespace) -> int
                     "  [bold]python -m playwright install chromium[/bold]"
                 )
             return 1
+
+    global _LAST_SAVED_FOLDER
+    for res in results:
+        if res.status == "ok" and res.summary and res.summary.saved > 0 and res.output_dir:
+            _LAST_SAVED_FOLDER = res.output_dir
 
     if not getattr(args, "no_index", False):
         saved_any = False
@@ -872,7 +899,7 @@ async def _run_interactive(args: argparse.Namespace) -> int:
             "  • Type [bold]config[/bold] to view all current settings\n"
             "  • Type [bold]set <option> <value>[/bold] to change any setting live (e.g. [dim]set pages 3[/dim], [dim]set convert jpg[/dim])\n"
             "  • Type [bold]save[/bold] / [bold]reset[/bold] or [bold]preset save|load|list|delete <name>[/bold] to manage presets\n"
-            "  • Type [bold]index[/bold] to rebuild the offline HTML gallery viewer\n"
+            "  • Type [bold]index[/bold], [bold]open[/bold] (gallery in browser), or [bold]open-last[/bold] (last folder)\n"
             "  • Type [bold]q[/bold] or press [bold]Ctrl+C[/bold] to exit",
             border_style="cyan",
         )
@@ -1004,6 +1031,29 @@ async def _run_interactive(args: argparse.Namespace) -> int:
         if lower == "index":
             index_path = build_gallery_index(args.output)
             console.print(f"[green]Rebuilt gallery index:[/green] [bold]{escape(str(index_path.resolve()))}[/bold]")
+            continue
+
+        if lower == "open":
+            index_path = args.output / "index.html"
+            if not index_path.is_file():
+                index_path = build_gallery_index(args.output)
+            try:
+                open_path_in_os(index_path)
+                console.print(f"[green]Opened gallery in browser:[/green] [bold]{escape(str(index_path.resolve()))}[/bold]")
+            except Exception as exc:
+                console.print(f"[bold red]Could not open gallery:[/bold red] {escape(str(exc))}")
+            continue
+
+        if lower in {"open-last", "open last"}:
+            target_folder = _LAST_SAVED_FOLDER if (_LAST_SAVED_FOLDER and _LAST_SAVED_FOLDER.is_dir()) else args.output
+            if not target_folder.exists():
+                console.print(f"[yellow]Folder does not exist yet:[/yellow] {escape(str(target_folder))}")
+                continue
+            try:
+                open_path_in_os(target_folder)
+                console.print(f"[green]Opened folder:[/green] [bold]{escape(str(target_folder.resolve()))}[/bold]")
+            except Exception as exc:
+                console.print(f"[bold red]Could not open folder:[/bold red] {escape(str(exc))}")
             continue
 
         if lower.startswith("workers "):
