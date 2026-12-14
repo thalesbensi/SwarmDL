@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import mimetypes
 import os
+import re
 import shutil
 import subprocess
 import sys
 import threading
 import uuid
 import webbrowser
+import zipfile
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -314,9 +317,9 @@ def _list_gallery_payload(base_dir: Path) -> dict[str, Any]:
             for fp in sorted((f for f in subdir.iterdir() if f.is_file()), key=lambda f: f.name.lower()):
                 ext = fp.suffix.lower()
                 if ext in KNOWN_IMAGE_EXTS:
-                    files.append({"name": fp.name, "kind": "image"})
+                    files.append({"name": fp.name, "kind": "image", "size": fp.stat().st_size})
                 elif ext in KNOWN_VIDEO_EXTS:
-                    files.append({"name": fp.name, "kind": "video"})
+                    files.append({"name": fp.name, "kind": "video", "size": fp.stat().st_size})
         imgs = int(row["images"])  # type: ignore[arg-type]
         vids = int(row["videos"])  # type: ignore[arg-type]
         sz = int(row["bytes"])  # type: ignore[arg-type]
@@ -688,6 +691,60 @@ DASHBOARD_HTML = r"""<!doctype html>
       transition: opacity 0.15s ease;
     }
     .media-card:hover .card-del { opacity: 1; }
+    .media-card.selected {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35);
+    }
+    .card-check {
+      position: absolute;
+      top: 6px;
+      left: 6px;
+      width: 20px;
+      height: 20px;
+      cursor: pointer;
+      accent-color: var(--accent);
+      z-index: 2;
+    }
+    .select-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      background: var(--surface-2);
+      border: 1px solid var(--accent);
+      border-radius: 10px;
+      padding: 10px 14px;
+      margin-bottom: 14px;
+    }
+    .load-more-row {
+      display: flex;
+      justify-content: center;
+      gap: 10px;
+      margin-top: 14px;
+    }
+    .lb-toolbar {
+      position: fixed;
+      top: 16px;
+      right: 20px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      z-index: 1002;
+    }
+    .lb-btn {
+      background: rgba(27, 34, 48, 0.9);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 0.84rem;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .lb-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .lb-btn.danger { color: var(--red); border-color: rgba(248, 113, 113, 0.5); }
+    .lb-btn.active { border-color: var(--green); color: var(--green); }
     .media-card img { cursor: zoom-in; }
     .caption {
       padding: 5px 8px;
@@ -866,8 +923,18 @@ DASHBOARD_HTML = r"""<!doctype html>
             <option value="image">Images</option>
             <option value="video">Videos</option>
           </select>
+          <button class="btn secondary" id="btn-select-mode" onclick="toggleSelectMode()">Select</button>
           <button class="btn secondary" onclick="loadGallery()">Refresh</button>
           <button class="btn secondary" onclick="runDedupe()">Dedupe</button>
+        </div>
+      </div>
+      <div id="select-bar" class="select-bar hidden">
+        <div id="select-count" style="font-weight:600;color:var(--accent);">0 selected</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn secondary" style="padding:6px 12px;font-size:0.82rem;" onclick="selectAllVisible()">Select All Visible</button>
+          <button class="btn secondary" style="padding:6px 12px;font-size:0.82rem;" onclick="clearSelection()">Clear</button>
+          <button class="btn" style="padding:6px 12px;font-size:0.82rem;" onclick="downloadSelectedZip()">Download Selected ZIP</button>
+          <button class="btn danger" style="padding:6px 12px;font-size:0.82rem;" onclick="deleteSelectedFiles()">Delete Selected</button>
         </div>
       </div>
       <div class="gallery-explorer">
@@ -881,10 +948,15 @@ DASHBOARD_HTML = r"""<!doctype html>
   </div>
 
   <div id="lightbox" onclick="if (event.target.id === 'lightbox') closeLb()">
-    <button type="button" class="lb-close" onclick="closeLb()">Close (Esc)</button>
+    <div class="lb-toolbar">
+      <button type="button" class="lb-btn" id="lb-play-btn" onclick="toggleSlideshow()" title="Play/Pause (Space)">&#9654; Play</button>
+      <a class="lb-btn" id="lb-dl-btn" href="#" download>Download</a>
+      <button type="button" class="lb-btn danger" onclick="deleteCurrentLb()">Delete</button>
+      <button type="button" class="lb-btn" onclick="closeLb()">Close (Esc)</button>
+    </div>
     <div class="lb-stage">
       <button type="button" class="lb-nav" onclick="stepLb(-1)" title="Previous (Left Arrow)">&#8249;</button>
-      <img id="lb-img" src="" alt="" />
+      <img id="lb-img" src="" alt="" onload="updateLbCaption()" />
       <button type="button" class="lb-nav" onclick="stepLb(1)" title="Next (Right Arrow)">&#8250;</button>
     </div>
     <div id="lb-cap"></div>
@@ -899,6 +971,12 @@ DASHBOARD_HTML = r"""<!doctype html>
     let presetsCache = {};
     let lightboxItems = [];
     let lightboxIdx = 0;
+    let slideshowTimer = null;
+    let selectMode = false;
+    let selectedKeys = new Set();
+    let visibleKeys = [];
+    const PAGE_SIZE = 60;
+    const folderLimits = {};
 
     function fmtBytes(b) {
       if (b < 1024) return b + " B";
@@ -1184,6 +1262,111 @@ DASHBOARD_HTML = r"""<!doctype html>
       dirList.innerHTML = allBtn + folderBtns;
     }
 
+    function itemKey(folder, file) {
+      return `${folder}\0${file}`;
+    }
+
+    function parseItemKey(key) {
+      const idx = key.indexOf("\0");
+      return { folder: key.slice(0, idx), file: key.slice(idx + 1) };
+    }
+
+    function toggleSelectMode() {
+      selectMode = !selectMode;
+      const btn = document.getElementById("btn-select-mode");
+      btn.style.borderColor = selectMode ? "var(--accent)" : "";
+      btn.style.color = selectMode ? "var(--accent)" : "";
+      if (!selectMode) selectedKeys.clear();
+      updateSelectBar();
+      renderGallery();
+    }
+
+    function toggleItemSelect(folder, file) {
+      const k = itemKey(folder, file);
+      if (selectedKeys.has(k)) selectedKeys.delete(k);
+      else selectedKeys.add(k);
+      updateSelectBar();
+      renderGallery();
+    }
+
+    function selectAllVisible() {
+      for (const k of visibleKeys) selectedKeys.add(k);
+      updateSelectBar();
+      renderGallery();
+    }
+
+    function clearSelection() {
+      selectedKeys.clear();
+      updateSelectBar();
+      renderGallery();
+    }
+
+    function updateSelectBar() {
+      const bar = document.getElementById("select-bar");
+      bar.classList.toggle("hidden", !selectMode);
+      document.getElementById("select-count").textContent = `${selectedKeys.size} selected`;
+    }
+
+    async function deleteSelectedFiles() {
+      if (!selectedKeys.size) return;
+      if (!confirm(`Delete ${selectedKeys.size} selected file(s)?`)) return;
+      const items = [...selectedKeys].map(parseItemKey);
+      await fetch("/api/batch-delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items }),
+      });
+      selectedKeys.clear();
+      updateSelectBar();
+      loadGallery();
+    }
+
+    async function downloadSelectedZip() {
+      if (!selectedKeys.size) return;
+      const items = [...selectedKeys].map(parseItemKey);
+      const res = await fetch("/api/batch-zip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items }),
+      });
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "swarmdl_selected.zip";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    function loadMoreFolder(folderName, all = false) {
+      if (all) {
+        folderLimits[folderName] = Number.MAX_SAFE_INTEGER;
+      } else {
+        folderLimits[folderName] = (folderLimits[folderName] || PAGE_SIZE) + PAGE_SIZE;
+      }
+      renderGallery();
+    }
+
+    async function renameFolder(folder) {
+      const next = prompt(`Rename folder "${folder}" to:`, folder);
+      if (!next || !next.trim() || next.trim() === folder) return;
+      const res = await fetch("/api/rename-folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folder, new_name: next.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || "Could not rename folder.");
+        return;
+      }
+      if (selectedFolder === folder) selectedFolder = data.new_name;
+      loadGallery();
+    }
+
     function renderGallery() {
       if (!galleryData) return;
       const q = (document.getElementById("g-search").value || "").toLowerCase().trim();
@@ -1191,6 +1374,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       const root = document.getElementById("gallery-list");
       root.innerHTML = "";
       lightboxItems = [];
+      visibleKeys = [];
 
       for (const f of getSortedFolders()) {
         if (selectedFolder !== "__all__" && f.name !== selectedFolder) continue;
@@ -1202,11 +1386,22 @@ DASHBOARD_HTML = r"""<!doctype html>
         });
         if (visibleFiles.length === 0) continue;
 
+        const limit = folderLimits[f.name] || PAGE_SIZE;
+        const shownFiles = visibleFiles.slice(0, limit);
+        const remaining = visibleFiles.length - shownFiles.length;
+
         const sec = document.createElement("div");
         sec.className = "folder-card";
         const zipBtn = f.has_zip
           ? `<a class="btn secondary" style="text-decoration:none;font-size:0.8rem;padding:5px 10px;" href="/media/${encodeURIComponent(f.name + '.zip')}">Download ZIP</a>`
           : `<button class="btn secondary" style="font-size:0.8rem;padding:5px 10px;" onclick="createZip('${escapeAttr(f.name)}')">Create ZIP</button>`;
+
+        const loadMoreHtml = remaining > 0
+          ? `<div class="load-more-row">
+               <button class="btn secondary" style="font-size:0.82rem;padding:6px 14px;" onclick="loadMoreFolder('${escapeAttr(f.name)}', false)">Load More (${remaining} remaining)</button>
+               <button class="btn secondary" style="font-size:0.82rem;padding:6px 12px;" onclick="loadMoreFolder('${escapeAttr(f.name)}', true)">Show All (${visibleFiles.length})</button>
+             </div>`
+          : "";
 
         sec.innerHTML = `
           <div class="folder-head">
@@ -1216,24 +1411,41 @@ DASHBOARD_HTML = r"""<!doctype html>
             </div>
             <div class="folder-actions">
               <button class="btn secondary" style="font-size:0.8rem;padding:5px 10px;" onclick="openFolderInExplorer('${escapeAttr(f.name)}')">Open Folder</button>
+              <button class="btn secondary" style="font-size:0.8rem;padding:5px 10px;" onclick="renameFolder('${escapeAttr(f.name)}')">Rename</button>
               ${zipBtn}
               <button class="btn danger" style="font-size:0.8rem;padding:5px 10px;" onclick="deleteFolder('${escapeAttr(f.name)}')">Delete</button>
             </div>
           </div>
           <div class="grid">
-            ${visibleFiles.map(file => {
+            ${shownFiles.map(file => {
               const src = `/media/${encodeURIComponent(f.name)}/${encodeURIComponent(file.name)}`;
+              const key = itemKey(f.name, file.name);
+              visibleKeys.push(key);
+              const isSel = selectedKeys.has(key);
               let mediaEl;
               if (file.kind === "video") {
                 mediaEl = `<video src="${src}" controls preload="metadata"></video>`;
               } else {
                 const lbIndex = lightboxItems.length;
-                lightboxItems.push({ src, caption: `${f.name} / ${file.name}` });
-                mediaEl = `<img src="${src}" alt="${escapeAttr(file.name)}" loading="lazy" onclick="openLb(${lbIndex})" />`;
+                lightboxItems.push({
+                  src,
+                  folder: f.name,
+                  file: file.name,
+                  size: file.size || 0,
+                  caption: `${f.name} / ${file.name}`,
+                });
+                const onImgClick = selectMode
+                  ? `toggleItemSelect('${escapeAttr(f.name)}', '${escapeAttr(file.name)}')`
+                  : `openLb(${lbIndex})`;
+                mediaEl = `<img src="${src}" alt="${escapeAttr(file.name)}" loading="lazy" onclick="${onImgClick}" />`;
               }
-              return `<div class="media-card"><button type="button" class="card-del" title="Delete file" onclick="deleteFile('${escapeAttr(f.name)}', '${escapeAttr(file.name)}')">&times;</button>${mediaEl}<div class="caption" title="${escapeAttr(file.name)}">${escapeHtml(file.name)}</div></div>`;
+              const checkEl = selectMode
+                ? `<input type="checkbox" class="card-check" ${isSel ? 'checked' : ''} onchange="toggleItemSelect('${escapeAttr(f.name)}', '${escapeAttr(file.name)}')" />`
+                : `<button type="button" class="card-del" title="Delete file" onclick="deleteFile('${escapeAttr(f.name)}', '${escapeAttr(file.name)}')">&times;</button>`;
+              return `<div class="media-card ${isSel ? 'selected' : ''}">${checkEl}${mediaEl}<div class="caption" title="${escapeAttr(file.name)}">${escapeHtml(file.name)}</div></div>`;
             }).join("")}
           </div>
+          ${loadMoreHtml}
         `;
         root.appendChild(sec);
       }
@@ -1292,12 +1504,25 @@ DASHBOARD_HTML = r"""<!doctype html>
       loadGallery();
     }
 
+    function updateLbCaption() {
+      if (!lightboxItems.length) return;
+      const item = lightboxItems[lightboxIdx];
+      const img = document.getElementById("lb-img");
+      const dims = img.naturalWidth && img.naturalHeight ? ` · ${img.naturalWidth}×${img.naturalHeight}` : "";
+      const sz = item.size ? ` · ${fmtBytes(item.size)}` : "";
+      document.getElementById("lb-cap").textContent =
+        `${lightboxIdx + 1} / ${lightboxItems.length} — ${item.caption}${dims}${sz}`;
+    }
+
     function openLb(idx) {
       if (!lightboxItems.length) return;
       lightboxIdx = ((idx % lightboxItems.length) + lightboxItems.length) % lightboxItems.length;
       const item = lightboxItems[lightboxIdx];
       document.getElementById("lb-img").src = item.src;
-      document.getElementById("lb-cap").textContent = `${lightboxIdx + 1} / ${lightboxItems.length} — ${item.caption}`;
+      const dl = document.getElementById("lb-dl-btn");
+      dl.href = item.src;
+      dl.download = item.file;
+      updateLbCaption();
       document.getElementById("lightbox").classList.add("open");
     }
 
@@ -1306,7 +1531,47 @@ DASHBOARD_HTML = r"""<!doctype html>
       openLb(lightboxIdx + delta);
     }
 
+    function stopSlideshow() {
+      if (slideshowTimer) {
+        clearInterval(slideshowTimer);
+        slideshowTimer = null;
+      }
+      const btn = document.getElementById("lb-play-btn");
+      btn.innerHTML = "&#9654; Play";
+      btn.classList.remove("active");
+    }
+
+    function toggleSlideshow() {
+      if (slideshowTimer) {
+        stopSlideshow();
+        return;
+      }
+      const btn = document.getElementById("lb-play-btn");
+      btn.innerHTML = "&#9208; Pause";
+      btn.classList.add("active");
+      slideshowTimer = setInterval(() => stepLb(1), 3000);
+    }
+
+    async function deleteCurrentLb() {
+      if (!lightboxItems.length) return;
+      const item = lightboxItems[lightboxIdx];
+      if (!confirm(`Delete "${item.file}" from "${item.folder}"?`)) return;
+      await fetch("/api/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folder: item.folder, file: item.file }),
+      });
+      lightboxItems.splice(lightboxIdx, 1);
+      if (!lightboxItems.length) {
+        closeLb();
+      } else {
+        openLb(lightboxIdx);
+      }
+      loadGallery();
+    }
+
     function closeLb() {
+      stopSlideshow();
       document.getElementById("lightbox").classList.remove("open");
     }
 
@@ -1316,6 +1581,10 @@ DASHBOARD_HTML = r"""<!doctype html>
       if (e.key === "Escape") closeLb();
       else if (e.key === "ArrowLeft") stepLb(-1);
       else if (e.key === "ArrowRight") stepLb(1);
+      else if (e.key === " ") {
+        e.preventDefault();
+        toggleSlideshow();
+      }
     });
 
     // Drag-and-drop .txt file support on the URLs textarea
@@ -1535,6 +1804,111 @@ def create_web_server(
                 if (output_dir / "index.html").is_file():
                     build_gallery_index(output_dir)
                 self._send_json(HTTPStatus.OK, {"deleted": "folder", "folder": folder_name})
+                return
+
+            if path == "/api/rename-folder":
+                old_name = str(body.get("folder", "")).strip()
+                new_name = str(body.get("new_name", "")).strip()
+                if not old_name or not new_name:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Both folder and new_name are required"})
+                    return
+                if (
+                    "/" in new_name
+                    or "\\" in new_name
+                    or new_name in {".", ".."}
+                    or re.search(r'[<>:"/\\|?*\x00-\x1f]', new_name)
+                ):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid characters in new folder name"})
+                    return
+                old_target = (base_resolved / old_name).resolve()
+                new_target = (base_resolved / new_name).resolve()
+                if (
+                    not old_target.is_relative_to(base_resolved)
+                    or old_target == base_resolved
+                    or not old_target.is_dir()
+                ):
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Folder not found"})
+                    return
+                if not new_target.is_relative_to(base_resolved) or new_target == base_resolved:
+                    self._send_json(HTTPStatus.FORBIDDEN, {"error": "Invalid target path"})
+                    return
+                if new_target.exists():
+                    self._send_json(HTTPStatus.CONFLICT, {"error": f"Folder {new_name!r} already exists"})
+                    return
+                old_target.rename(new_target)
+                old_zip = base_resolved / f"{old_name}.zip"
+                if old_zip.is_file():
+                    old_zip.rename(base_resolved / f"{new_name}.zip")
+                manifest_path = output_dir / "manifest.json"
+                if manifest_path.is_file():
+                    try:
+                        mdata = json.loads(manifest_path.read_text(encoding="utf-8"))
+                        if isinstance(mdata, dict) and old_name in mdata:
+                            mdata[new_name] = mdata.pop(old_name)
+                            manifest_path.write_text(json.dumps(mdata, indent=2, ensure_ascii=False), encoding="utf-8")
+                    except Exception:
+                        pass
+                if (output_dir / "index.html").is_file():
+                    build_gallery_index(output_dir)
+                self._send_json(HTTPStatus.OK, {"renamed": True, "old_name": old_name, "new_name": new_name})
+                return
+
+            if path == "/api/batch-delete":
+                items = body.get("items")
+                if not isinstance(items, list):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Expected items list"})
+                    return
+                deleted_count = 0
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    fname = str(item.get("folder", "")).strip()
+                    file_name = str(item.get("file", "")).strip()
+                    if not fname or not file_name:
+                        continue
+                    ftarget = (base_resolved / fname / file_name).resolve()
+                    if ftarget.is_relative_to(base_resolved) and ftarget.is_file():
+                        ftarget.unlink()
+                        deleted_count += 1
+                if deleted_count and (output_dir / "index.html").is_file():
+                    build_gallery_index(output_dir)
+                self._send_json(HTTPStatus.OK, {"deleted": deleted_count})
+                return
+
+            if path == "/api/batch-zip":
+                items = body.get("items")
+                if not isinstance(items, list) or not items:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Expected non-empty items list"})
+                    return
+                resolved_files: list[tuple[str, Path]] = []
+                folders_seen: set[str] = set()
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    fname = str(item.get("folder", "")).strip()
+                    file_name = str(item.get("file", "")).strip()
+                    if not fname or not file_name:
+                        continue
+                    ftarget = (base_resolved / fname / file_name).resolve()
+                    if ftarget.is_relative_to(base_resolved) and ftarget.is_file():
+                        resolved_files.append((fname, ftarget))
+                        folders_seen.add(fname)
+                if not resolved_files:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "No valid files found"})
+                    return
+                buf = io.BytesIO()
+                multi_folder = len(folders_seen) > 1
+                with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    for fname, ftarget in resolved_files:
+                        arcname = f"{fname}/{ftarget.name}" if multi_folder else ftarget.name
+                        zf.write(ftarget, arcname=arcname)
+                zip_bytes = buf.getvalue()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", 'attachment; filename="swarmdl_selected.zip"')
+                self.send_header("Content-Length", str(len(zip_bytes)))
+                self.end_headers()
+                self.wfile.write(zip_bytes)
                 return
 
             if path == "/api/presets":

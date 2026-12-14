@@ -72,7 +72,7 @@ You can also type `web` anytime inside interactive mode (press `Ctrl+C` to retur
 
 The dashboard runs locally at `http://127.0.0.1:8765` and includes:
 - **Scrape & Queue tab**: paste single or bulk URLs, attach or drag-and-drop a `.txt` URL list, load/save shared presets, toggle Auto scroll, Smart Filter, conversion, ZIP, dry-run, or proxy, and watch live worker progress and color-coded logs.
-- **Gallery tab**: file-explorer directory sidebar + folder dropdown selector, sort (`Newest`, `Name`, `Largest`, `Most Media`) and thumbnail size (`Compact`, `Medium`, `Large`) controls, lightbox slideshow (`←`/`→`/`Esc`), inline video playback, **Open Folder** in File Explorer, **Create / Download ZIP**, **Delete** file/folder, and cross-folder **Dedupe**.
+- **Gallery tab**: file-explorer directory sidebar + folder dropdown selector, sort (`Newest`, `Name`, `Largest`, `Most Media`) and thumbnail size (`Compact`, `Medium`, `Large`) controls, **Select** mode (batch delete & download selected as ZIP), **Rename Folder**, enhanced lightbox slideshow (`←`/`→`/`Space` Play-Pause/`Esc`, resolution + file size, Download, Delete), lazy **Load More** pagination for huge folders, inline video playback, **Open Folder** in File Explorer, **Create / Download ZIP**, and cross-folder **Dedupe**.
 
 ### Windows batch launcher (`swarmdl.bat`)
 
