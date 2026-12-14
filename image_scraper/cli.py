@@ -673,17 +673,188 @@ def _read_bulk_interactive_urls() -> list[str]:
     return parse_urls_from_text("\n".join(lines))
 
 
+def _parse_bool(raw: str) -> bool:
+    val = raw.strip().lower()
+    if val in {"1", "true", "yes", "on"}:
+        return True
+    if val in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError("Use on/off or true/false.")
+
+
+def apply_interactive_setting(args: argparse.Namespace, key: str, raw_value: str) -> str:
+    """Validate and apply a live interactive setting change to args. Returns a confirmation string."""
+    opt = key.strip().lower().replace("_", "-")
+    val = raw_value.strip()
+    val_unquoted = val.strip('"').strip("'")
+    low = val_unquoted.lower()
+    is_clear = low in {"none", "null", "clear", "off", "all", "-"}
+
+    if opt == "media":
+        if low not in {"all", "images", "videos"}:
+            raise ValueError("media must be 'all', 'images', or 'videos'.")
+        args.media = low
+        return f"media = {args.media}"
+
+    if opt == "workers":
+        n = int(val_unquoted)
+        if n < 1:
+            raise ValueError("workers must be >= 1.")
+        args.workers = n
+        return f"workers = {args.workers}"
+
+    if opt == "pages":
+        n = int(val_unquoted)
+        if n < 1:
+            raise ValueError("pages must be >= 1.")
+        args.pages = n
+        return f"pages = {args.pages}"
+
+    if opt == "scrolls":
+        n = int(val_unquoted)
+        if n < 0:
+            raise ValueError("scrolls must be >= 0.")
+        args.scrolls = n
+        return f"scrolls = {args.scrolls}"
+
+    if opt == "concurrency":
+        n = int(val_unquoted)
+        if n < 1:
+            raise ValueError("concurrency must be >= 1.")
+        args.concurrency = n
+        return f"concurrency = {args.concurrency}"
+
+    if opt == "timeout":
+        n = int(val_unquoted)
+        if n < 5:
+            raise ValueError("timeout must be >= 5 seconds.")
+        args.timeout = n
+        return f"timeout = {args.timeout}s"
+
+    if opt == "min-bytes":
+        n = int(val_unquoted)
+        if n < 0:
+            raise ValueError("min-bytes must be >= 0.")
+        args.min_bytes = n
+        return f"min-bytes = {args.min_bytes}"
+
+    if opt == "min-width":
+        n = int(val_unquoted)
+        if n < 0:
+            raise ValueError("min-width must be >= 0.")
+        args.min_width = n
+        return f"min-width = {args.min_width}px"
+
+    if opt == "min-height":
+        n = int(val_unquoted)
+        if n < 0:
+            raise ValueError("min-height must be >= 0.")
+        args.min_height = n
+        return f"min-height = {args.min_height}px"
+
+    if opt in {"formats", "format"}:
+        if is_clear:
+            args.formats = ""
+            return "formats = all"
+        parsed = parse_allowed_formats(val_unquoted)
+        if not parsed:
+            raise ValueError("Provide comma-separated formats like 'jpg,png,webp' or 'all'.")
+        args.formats = ",".join(sorted(ext.lstrip(".") for ext in parsed))
+        return f"formats = {args.formats}"
+
+    if opt == "convert":
+        if low in {"none", "null", "clear", "off", "-"}:
+            args.convert = None
+            return "convert = none"
+        if low == "jpeg":
+            low = "jpg"
+        if low not in {"jpg", "png", "webp"}:
+            raise ValueError("convert must be 'jpg', 'png', 'webp', or 'none'.")
+        args.convert = low
+        return f"convert = {args.convert}"
+
+    if opt == "cookies":
+        if low in {"none", "null", "clear", "off", "-"}:
+            args.cookies = None
+            return "cookies = none"
+        p = Path(val_unquoted)
+        if not p.is_file():
+            raise ValueError(f"Cookies file not found: {p}")
+        args.cookies = p
+        return f"cookies = {args.cookies}"
+
+    if opt in {"user-data-dir", "profile"}:
+        if low in {"none", "null", "clear", "off", "-"}:
+            args.user_data_dir = None
+            return "user-data-dir = none"
+        args.user_data_dir = Path(val_unquoted)
+        return f"user-data-dir = {args.user_data_dir}"
+
+    if opt == "output":
+        if not val_unquoted:
+            raise ValueError("output folder cannot be empty.")
+        args.output = Path(val_unquoted)
+        return f"output = {args.output}"
+
+    if opt == "headed":
+        args.headed = _parse_bool(val_unquoted)
+        return f"headed = {'on' if args.headed else 'off'}"
+
+    if opt == "quiet":
+        args.quiet = _parse_bool(val_unquoted)
+        return f"quiet = {'on' if args.quiet else 'off'}"
+
+    if opt == "index":
+        enabled = _parse_bool(val_unquoted)
+        args.no_index = not enabled
+        return f"index = {'on' if enabled else 'off'}"
+
+    raise ValueError(
+        f"Unknown setting {key!r}. Available: media, workers, pages, scrolls, concurrency, "
+        "timeout, min-bytes, min-width, min-height, formats, convert, cookies, "
+        "user-data-dir, output, headed, quiet, index."
+    )
+
+
+def _print_config(args: argparse.Namespace) -> None:
+    table = Table(title="Current SwarmDL Settings", show_header=True)
+    table.add_column("Option", style="bold cyan")
+    table.add_column("Value")
+    table.add_column("Example Command", style="dim")
+
+    table.add_row("output", str(args.output), "set output downloads")
+    table.add_row("media", str(args.media), "set media images | videos | all")
+    table.add_row("workers", str(args.workers), "set workers 4")
+    table.add_row("pages", str(getattr(args, "pages", 1)), "set pages 3")
+    table.add_row("scrolls", str(args.scrolls), "set scrolls 10")
+    table.add_row("concurrency", str(args.concurrency), "set concurrency 8")
+    table.add_row("min-bytes", str(args.min_bytes), "set min-bytes 10240")
+    table.add_row("min-width", f"{getattr(args, 'min_width', 0)}px", "set min-width 800")
+    table.add_row("min-height", f"{getattr(args, 'min_height', 0)}px", "set min-height 600")
+    table.add_row("formats", getattr(args, "formats", "") or "all", "set formats jpg,png,webp")
+    table.add_row("convert", getattr(args, "convert", None) or "none", "set convert jpg | png | webp | none")
+    table.add_row("cookies", str(getattr(args, "cookies", None) or "none"), "set cookies cookies.txt")
+    table.add_row("user-data-dir", str(getattr(args, "user_data_dir", None) or "none"), "set user-data-dir C:\\profile")
+    table.add_row("headed", "on" if args.headed else "off", "set headed on | off")
+    table.add_row("quiet", "on" if args.quiet else "off", "set quiet on | off")
+    table.add_row("index", "off" if getattr(args, "no_index", False) else "on", "set index on | off")
+
+    console.print(table)
+
+
 async def _run_interactive(args: argparse.Namespace) -> int:
     console.print(
         Panel.fit(
             "[bold cyan]SwarmDL[/bold cyan] [dim]— Image & Video Scraper[/dim]\n"
             f"Saves each URL's images and videos into its own folder inside [bold]{args.output}/[/bold].\n"
-            f"Bulk workers: [bold]{args.workers}[/bold]  |  Media mode: [bold]{args.media}[/bold]\n\n"
+            f"Bulk workers: [bold]{args.workers}[/bold]  |  Media: [bold]{args.media}[/bold]  |  "
+            f"Pages: [bold]{getattr(args, 'pages', 1)}[/bold]\n\n"
             "[dim]Commands:[/dim]\n"
             "  • Paste [bold]one URL[/bold] or [bold]multiple URLs[/bold] (space/comma separated)\n"
             "  • Type [bold]bulk[/bold] to paste a multi-line list of URLs\n"
             "  • Type [bold]file <path>[/bold] to queue URLs from a text file (e.g. [dim]file urls.txt[/dim])\n"
-            "  • Type [bold]workers <n>[/bold] to change concurrent worker count\n"
+            "  • Type [bold]config[/bold] to view all current settings\n"
+            "  • Type [bold]set <option> <value>[/bold] to change any setting live (e.g. [dim]set pages 3[/dim], [dim]set convert jpg[/dim])\n"
             "  • Type [bold]index[/bold] to rebuild the offline HTML gallery viewer\n"
             "  • Type [bold]q[/bold] or press [bold]Ctrl+C[/bold] to exit",
             border_style="cyan",
@@ -704,6 +875,25 @@ async def _run_interactive(args: argparse.Namespace) -> int:
         if lower in {"q", "quit", "exit"}:
             console.print("[dim]Goodbye![/dim]")
             return 0
+
+        if lower in {"config", "settings", "help"}:
+            _print_config(args)
+            continue
+
+        if lower == "set" or lower.startswith("set "):
+            parts = raw_input.split(maxsplit=2)
+            if len(parts) < 3:
+                console.print(
+                    "[yellow]Usage:[/yellow] [bold]set <option> <value>[/bold] "
+                    "(type [bold]config[/bold] to see all options)"
+                )
+                continue
+            try:
+                confirmation = apply_interactive_setting(args, parts[1], parts[2])
+                console.print(f"[green]Updated:[/green] [bold]{escape(confirmation)}[/bold]")
+            except ValueError as exc:
+                console.print(f"[bold red]Invalid setting:[/bold red] {escape(str(exc))}")
+            continue
 
         if lower == "bulk":
             try:
@@ -738,13 +928,10 @@ async def _run_interactive(args: argparse.Namespace) -> int:
         if lower.startswith("workers "):
             val = raw_input[8:].strip()
             try:
-                new_workers = int(val)
-                if new_workers < 1:
-                    raise ValueError
-                args.workers = new_workers
-                console.print(f"[green]Updated bulk workers to [bold]{args.workers}[/bold].[/green]")
-            except ValueError:
-                console.print("[bold red]Invalid worker count.[/bold red] Example: [bold]workers 4[/bold]")
+                confirmation = apply_interactive_setting(args, "workers", val)
+                console.print(f"[green]Updated:[/green] [bold]{escape(confirmation)}[/bold]")
+            except ValueError as exc:
+                console.print(f"[bold red]Invalid worker count:[/bold red] {escape(str(exc))}")
             continue
 
         tokens = parse_urls_from_text(raw_input)

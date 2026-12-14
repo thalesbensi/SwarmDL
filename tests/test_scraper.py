@@ -10,7 +10,12 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from image_scraper.cli import build_parser, scrape_bulk_urls, scrape_single_url
+from image_scraper.cli import (
+    apply_interactive_setting,
+    build_parser,
+    scrape_bulk_urls,
+    scrape_single_url,
+)
 from image_scraper.downloader import has_ytdlp_extractor
 from image_scraper.queue_runner import (
     load_urls_from_file,
@@ -142,6 +147,40 @@ class UtilsTests(unittest.TestCase):
         svg_out, svg_ext = convert_image_bytes(SVG_SAMPLE, ".svg", "jpg")
         self.assertEqual(svg_ext, ".svg")
         self.assertEqual(svg_out, SVG_SAMPLE)
+
+    def test_apply_interactive_settings(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args([])
+
+        apply_interactive_setting(args, "media", "videos")
+        apply_interactive_setting(args, "pages", "4")
+        apply_interactive_setting(args, "min-width", "800")
+        apply_interactive_setting(args, "min-height", "600")
+        apply_interactive_setting(args, "formats", "jpeg, png")
+        apply_interactive_setting(args, "convert", "webp")
+        apply_interactive_setting(args, "index", "off")
+        apply_interactive_setting(args, "headed", "on")
+
+        self.assertEqual(args.media, "videos")
+        self.assertEqual(args.pages, 4)
+        self.assertEqual(args.min_width, 800)
+        self.assertEqual(args.min_height, 600)
+        self.assertEqual(args.formats, "jpg,png")
+        self.assertEqual(args.convert, "webp")
+        self.assertTrue(args.no_index)
+        self.assertTrue(args.headed)
+
+        apply_interactive_setting(args, "convert", "none")
+        apply_interactive_setting(args, "formats", "all")
+        apply_interactive_setting(args, "index", "on")
+        self.assertIsNone(args.convert)
+        self.assertEqual(args.formats, "")
+        self.assertFalse(args.no_index)
+
+        with self.assertRaises(ValueError):
+            apply_interactive_setting(args, "unknown-opt", "123")
+        with self.assertRaises(ValueError):
+            apply_interactive_setting(args, "pages", "0")
 
 
 class _MockGalleryHandler(BaseHTTPRequestHandler):
