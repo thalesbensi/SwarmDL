@@ -703,6 +703,24 @@ DASHBOARD_HTML = r"""<!doctype html>
       transition: opacity 0.15s ease;
     }
     .media-card:hover .card-del { opacity: 1; }
+    .card-expand {
+      position: absolute;
+      top: 6px;
+      left: 6px;
+      background: rgba(11, 14, 20, 0.8);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.5);
+      border-radius: 6px;
+      width: 24px;
+      height: 24px;
+      font-size: 0.85rem;
+      line-height: 1;
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s ease;
+      z-index: 2;
+    }
+    .media-card:hover .card-expand { opacity: 1; }
     .media-card.selected {
       border-color: var(--accent);
       box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35);
@@ -790,11 +808,22 @@ DASHBOARD_HTML = r"""<!doctype html>
       max-width: 84vw;
       max-height: 82vh;
       border-radius: 8px;
-      transition: transform 0.15s ease;
+      transition: transform 0.1s ease;
       cursor: zoom-in;
+      user-select: none;
     }
     #lightbox img.zoomed {
-      cursor: zoom-out;
+      cursor: grab;
+    }
+    #lightbox img.dragging {
+      cursor: grabbing;
+      transition: none;
+    }
+    #lightbox video {
+      max-width: 84vw;
+      max-height: 82vh;
+      border-radius: 8px;
+      background: #000;
     }
     .lb-nav {
       background: rgba(27, 34, 48, 0.85);
@@ -973,9 +1002,9 @@ DASHBOARD_HTML = r"""<!doctype html>
 
   <div id="lightbox" onclick="if (event.target.id === 'lightbox') closeLb()">
     <div class="lb-toolbar">
-      <button type="button" class="lb-btn" onclick="adjustZoom(-0.5)" title="Zoom Out (-)">&minus;</button>
+      <button type="button" class="lb-btn" id="lb-zoom-out" onclick="adjustZoom(-0.5)" title="Zoom Out (-)">&minus;</button>
       <button type="button" class="lb-btn" id="lb-zoom-btn" onclick="setZoom(1)" title="Reset Zoom (0)">100%</button>
-      <button type="button" class="lb-btn" onclick="adjustZoom(0.5)" title="Zoom In (+)">+</button>
+      <button type="button" class="lb-btn" id="lb-zoom-in" onclick="adjustZoom(0.5)" title="Zoom In (+)">+</button>
       <button type="button" class="lb-btn" id="lb-play-btn" onclick="toggleSlideshow()" title="Play/Pause (Space)">&#9654; Play</button>
       <a class="lb-btn" id="lb-dl-btn" href="#" download>Download</a>
       <button type="button" class="lb-btn danger" onclick="deleteCurrentLb()">Delete</button>
@@ -983,7 +1012,8 @@ DASHBOARD_HTML = r"""<!doctype html>
     </div>
     <div class="lb-stage">
       <button type="button" class="lb-nav" onclick="stepLb(-1)" title="Previous (Left Arrow)">&#8249;</button>
-      <img id="lb-img" src="" alt="" onload="updateLbCaption()" onclick="toggleClickZoom()" />
+      <img id="lb-img" src="" alt="" draggable="false" onload="updateLbCaption()" onclick="handleLbImgClick()" />
+      <video id="lb-video" controls class="hidden" onloadedmetadata="updateLbCaption()"></video>
       <button type="button" class="lb-nav" onclick="stepLb(1)" title="Next (Right Arrow)">&#8250;</button>
     </div>
     <div id="lb-cap"></div>
@@ -999,6 +1029,12 @@ DASHBOARD_HTML = r"""<!doctype html>
     let lightboxItems = [];
     let lightboxIdx = 0;
     let lightboxZoom = 1;
+    let panX = 0;
+    let panY = 0;
+    let isDragging = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let didDrag = false;
     let slideshowTimer = null;
     let selectMode = false;
     let selectedKeys = new Set();
@@ -1481,18 +1517,23 @@ DASHBOARD_HTML = r"""<!doctype html>
               const key = itemKey(f.name, file.name);
               visibleKeys.push(key);
               const isSel = selectedKeys.has(key);
+              const lbIndex = lightboxItems.length;
+              lightboxItems.push({
+                src,
+                kind: file.kind,
+                folder: f.name,
+                file: file.name,
+                size: file.size || 0,
+                caption: `${f.name} / ${file.name}`,
+              });
               let mediaEl;
+              let expandEl = "";
               if (file.kind === "video") {
                 mediaEl = `<video src="${src}" controls preload="metadata"></video>`;
+                if (!selectMode) {
+                  expandEl = `<button type="button" class="card-expand" title="Expand video in lightbox" onclick="openLb(${lbIndex})">&#x2922;</button>`;
+                }
               } else {
-                const lbIndex = lightboxItems.length;
-                lightboxItems.push({
-                  src,
-                  folder: f.name,
-                  file: file.name,
-                  size: file.size || 0,
-                  caption: `${f.name} / ${file.name}`,
-                });
                 const onImgClick = selectMode
                   ? `toggleItemSelect('${escapeAttr(f.name)}', '${escapeAttr(file.name)}')`
                   : `openLb(${lbIndex})`;
@@ -1501,7 +1542,7 @@ DASHBOARD_HTML = r"""<!doctype html>
               const checkEl = selectMode
                 ? `<input type="checkbox" class="card-check" ${isSel ? 'checked' : ''} onchange="toggleItemSelect('${escapeAttr(f.name)}', '${escapeAttr(file.name)}')" />`
                 : `<button type="button" class="card-del" title="Delete file" onclick="deleteFile('${escapeAttr(f.name)}', '${escapeAttr(file.name)}')">&times;</button>`;
-              return `<div class="media-card ${isSel ? 'selected' : ''}">${checkEl}${mediaEl}<div class="caption" title="${escapeAttr(file.name)}">${escapeHtml(file.name)}</div></div>`;
+              return `<div class="media-card ${isSel ? 'selected' : ''}">${expandEl}${checkEl}${mediaEl}<div class="caption" title="${escapeAttr(file.name)}">${escapeHtml(file.name)}</div></div>`;
             }).join("")}
           </div>
           ${loadMoreHtml}
@@ -1566,35 +1607,72 @@ DASHBOARD_HTML = r"""<!doctype html>
     function updateLbCaption() {
       if (!lightboxItems.length) return;
       const item = lightboxItems[lightboxIdx];
-      const img = document.getElementById("lb-img");
-      const dims = img.naturalWidth && img.naturalHeight ? ` · ${img.naturalWidth}×${img.naturalHeight}` : "";
+      let dims = "";
+      if (item.kind === "video") {
+        const vid = document.getElementById("lb-video");
+        if (vid.videoWidth && vid.videoHeight) dims = ` · ${vid.videoWidth}×${vid.videoHeight}`;
+      } else {
+        const img = document.getElementById("lb-img");
+        if (img.naturalWidth && img.naturalHeight) dims = ` · ${img.naturalWidth}×${img.naturalHeight}`;
+      }
       const sz = item.size ? ` · ${fmtBytes(item.size)}` : "";
       document.getElementById("lb-cap").textContent =
         `${lightboxIdx + 1} / ${lightboxItems.length} — ${item.caption}${dims}${sz}`;
     }
 
-    function setZoom(level) {
-      lightboxZoom = Math.max(1, Math.min(5, Math.round(level * 100) / 100));
+    function applyImgTransform() {
       const img = document.getElementById("lb-img");
-      img.style.transform = `scale(${lightboxZoom})`;
+      img.style.transform = `translate(${panX}px, ${panY}px) scale(${lightboxZoom})`;
       img.classList.toggle("zoomed", lightboxZoom > 1);
       document.getElementById("lb-zoom-btn").textContent = `${Math.round(lightboxZoom * 100)}%`;
     }
 
+    function setZoom(level) {
+      lightboxZoom = Math.max(1, Math.min(5, Math.round(level * 100) / 100));
+      if (lightboxZoom <= 1) {
+        panX = 0;
+        panY = 0;
+      }
+      applyImgTransform();
+    }
+
     function adjustZoom(delta) {
+      const item = lightboxItems[lightboxIdx];
+      if (item && item.kind === "video") return;
       setZoom(lightboxZoom + delta);
     }
 
-    function toggleClickZoom() {
+    function handleLbImgClick() {
+      if (didDrag) {
+        didDrag = false;
+        return;
+      }
       setZoom(lightboxZoom > 1 ? 1 : 2);
     }
 
     function openLb(idx) {
       if (!lightboxItems.length) return;
       setZoom(1);
+      const vid = document.getElementById("lb-video");
+      const img = document.getElementById("lb-img");
+      vid.pause();
+
       lightboxIdx = ((idx % lightboxItems.length) + lightboxItems.length) % lightboxItems.length;
       const item = lightboxItems[lightboxIdx];
-      document.getElementById("lb-img").src = item.src;
+      const isVid = item.kind === "video";
+
+      img.classList.toggle("hidden", isVid);
+      vid.classList.toggle("hidden", !isVid);
+      document.getElementById("lb-zoom-out").classList.toggle("hidden", isVid);
+      document.getElementById("lb-zoom-btn").classList.toggle("hidden", isVid);
+      document.getElementById("lb-zoom-in").classList.toggle("hidden", isVid);
+
+      if (isVid) {
+        vid.src = item.src;
+      } else {
+        vid.removeAttribute("src");
+        img.src = item.src;
+      }
       const dl = document.getElementById("lb-dl-btn");
       dl.href = item.src;
       dl.download = item.file;
@@ -1648,8 +1726,36 @@ DASHBOARD_HTML = r"""<!doctype html>
 
     function closeLb() {
       stopSlideshow();
+      const vid = document.getElementById("lb-video");
+      vid.pause();
+      vid.removeAttribute("src");
       document.getElementById("lightbox").classList.remove("open");
     }
+
+    // Drag-to-pan when zoomed in lightbox
+    const lbImgEl = document.getElementById("lb-img");
+    lbImgEl.addEventListener("mousedown", e => {
+      if (lightboxZoom <= 1 || e.button !== 0) return;
+      isDragging = true;
+      didDrag = false;
+      dragStartX = e.clientX - panX;
+      dragStartY = e.clientY - panY;
+      lbImgEl.classList.add("dragging");
+    });
+    window.addEventListener("mousemove", e => {
+      if (!isDragging) return;
+      const nx = e.clientX - dragStartX;
+      const ny = e.clientY - dragStartY;
+      if (Math.abs(nx - panX) > 3 || Math.abs(ny - panY) > 3) didDrag = true;
+      panX = nx;
+      panY = ny;
+      applyImgTransform();
+    });
+    window.addEventListener("mouseup", () => {
+      if (!isDragging) return;
+      isDragging = false;
+      lbImgEl.classList.remove("dragging");
+    });
 
     document.addEventListener("keydown", e => {
       const lb = document.getElementById("lightbox");

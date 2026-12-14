@@ -957,6 +957,8 @@ class EndToEndScraperTests(unittest.TestCase):
                         self.assertIn("btn-sidebar-toggle", r_home.text)
                         self.assertIn("lb-zoom-btn", r_home.text)
                         self.assertIn("moveSelectedFiles", r_home.text)
+                        self.assertIn("lb-video", r_home.text)
+                        self.assertIn("applyImgTransform", r_home.text)
 
                         # 2. Trigger scrape via API
                         target_url = f"http://127.0.0.1:{gallery_port}/gallery-b"
