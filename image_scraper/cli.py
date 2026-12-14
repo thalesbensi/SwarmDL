@@ -69,6 +69,7 @@ from .utils import (
     url_to_folder_name,
     zip_folder,
 )
+from .web_ui import run_web_ui
 
 console = Console()
 _LAST_SAVED_FOLDER: Path | None = None
@@ -310,6 +311,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--dedupe",
         action="store_true",
         help="Scan all folders in <output>/ and remove cross-folder duplicate media (use with --dry-run to preview).",
+    )
+    parser.add_argument(
+        "--web",
+        action="store_true",
+        help="Launch the local browser Web UI dashboard.",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8765,
+        help="Port for the local Web UI server (default: 8765).",
+    )
+    parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Do not automatically open the browser when starting --web.",
     )
     return parser
 
@@ -1262,7 +1279,7 @@ async def _run_interactive(args: argparse.Namespace) -> int:
             "  • Type [bold]config[/bold] to view all current settings\n"
             "  • Type [bold]set <option> <value>[/bold] to change any setting live (e.g. [dim]set pages 3[/dim], [dim]set convert jpg[/dim])\n"
             "  • Type [bold]save[/bold] / [bold]reset[/bold] or [bold]preset save|load|list|delete <name>[/bold] to manage presets\n"
-            "  • Type [bold]index[/bold], [bold]open[/bold] (gallery in browser), [bold]open-last[/bold], [bold]list[/bold]/[bold]stats[/bold], [bold]dedupe[/bold], or [bold]zip [folder][/bold]\n"
+            "  • Type [bold]index[/bold], [bold]open[/bold] (gallery), [bold]open-last[/bold], [bold]list[/bold]/[bold]stats[/bold], [bold]dedupe[/bold], [bold]zip [folder][/bold], or [bold]web[/bold]\n"
             "  • Type [bold]q[/bold] or press [bold]Ctrl+C[/bold] to exit",
             border_style="cyan",
         )
@@ -1400,6 +1417,18 @@ async def _run_interactive(args: argparse.Namespace) -> int:
             await scrape_bulk_urls(retry_urls, args)
             continue
 
+        if lower == "web":
+            console.print(
+                f"[cyan]Starting SwarmDL Web UI on http://127.0.0.1:{getattr(args, 'port', 8765)} "
+                "(press Ctrl+C to return to terminal)...[/cyan]"
+            )
+            run_web_ui(
+                args.output,
+                port=getattr(args, "port", 8765),
+                open_browser=not getattr(args, "no_browser", False),
+            )
+            continue
+
         if lower in {"list", "ls", "stats"}:
             _print_gallery_stats(args.output)
             continue
@@ -1502,6 +1531,13 @@ def main(argv: list[str] | None = None) -> int:
     if getattr(args, "dedupe", False):
         _run_dedupe_command(args.output, dry_run=getattr(args, "dry_run", False), interactive=False)
         return 0
+
+    if getattr(args, "web", False):
+        return run_web_ui(
+            args.output,
+            port=getattr(args, "port", 8765),
+            open_browser=not getattr(args, "no_browser", False),
+        )
 
     collected_urls: list[str] = []
     if getattr(args, "retry_failed", False):

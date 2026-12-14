@@ -33,6 +33,7 @@ from image_scraper.gallery_index import (
     get_scraped_urls,
     update_manifest,
 )
+from image_scraper.web_ui import create_web_server
 from image_scraper.queue_runner import (
     load_failed_urls,
     load_urls_from_file,
@@ -889,6 +890,73 @@ class EndToEndScraperTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_web_ui_scrape_and_gallery_api(self) -> None:
+        import time
+        import httpx
+
+        gallery_server = ThreadingHTTPServer(("127.0.0.1", 0), _MockGalleryHandler)
+        gallery_port = gallery_server.server_address[1]
+        threading.Thread(target=gallery_server.serve_forever, daemon=True).start()
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                gallerie_dir = Path(tmp) / "gallerie"
+                web_server = create_web_server(gallerie_dir, host="127.0.0.1", port=0)
+                web_port = web_server.server_address[1]
+                threading.Thread(target=web_server.serve_forever, daemon=True).start()
+                base_url = f"http://127.0.0.1:{web_port}"
+
+                try:
+                    with httpx.Client(timeout=10.0) as client:
+                        # 1. Dashboard HTML
+                        r_home = client.get(f"{base_url}/")
+                        self.assertEqual(r_home.status_code, 200)
+                        self.assertIn("SwarmDL", r_home.text)
+
+                        # 2. Trigger scrape via API
+                        target_url = f"http://127.0.0.1:{gallery_port}/gallery-b"
+                        r_start = client.post(
+                            f"{base_url}/api/scrape",
+                            json={"urls": target_url, "scrolls": 0, "workers": 1},
+                        )
+                        self.assertEqual(r_start.status_code, 200)
+                        job_id = r_start.json()["job_id"]
+
+                        # 3. Poll job until done
+                        job_data = {}
+                        for _ in range(50):
+                            job_data = client.get(f"{base_url}/api/jobs/{job_id}").json()
+                            if job_data["status"] != "running":
+                                break
+                            time.sleep(0.2)
+                        self.assertEqual(job_data["status"], "done")
+                        self.assertEqual(job_data["completed"], 1)
+
+                        # 4. Verify gallery API & media file serving
+                        g_data = client.get(f"{base_url}/api/gallery").json()
+                        self.assertEqual(g_data["total_folders"], 1)
+                        self.assertEqual(g_data["total_images"], 1)
+                        folder_name = g_data["folders"][0]["name"]
+
+                        r_media = client.get(f"{base_url}/media/{folder_name}/photo.png")
+                        self.assertEqual(r_media.status_code, 200)
+                        self.assertEqual(r_media.content, PNG_1X1)
+
+                        # 5. Path traversal protection
+                        r_bad = client.get(f"{base_url}/media/..%2F..%2Fsecret.txt")
+                        self.assertEqual(r_bad.status_code, 404)
+
+                        # 6. ZIP creation via API
+                        r_zip = client.post(f"{base_url}/api/zip", json={"folder": folder_name})
+                        self.assertEqual(r_zip.status_code, 200)
+                        self.assertEqual(r_zip.json()["zip_name"], f"{folder_name}.zip")
+                finally:
+                    web_server.shutdown()
+                    web_server.server_close()
+        finally:
+            gallery_server.shutdown()
+            gallery_server.server_close()
 
 
 if __name__ == "__main__":

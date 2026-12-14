@@ -17,6 +17,7 @@ A terminal-based Python **image and video scraper** powered by **Playwright**, *
 - **Live log feedback & progress bar**: timestamped `[INFO]`, `[FOUND]`, `[SAVED]`, `[DUP]`, `[SKIP]`, and `[FAIL]` logs above a live progress bar with real-time counters and a final summary table.
 - **Smart downloading**: reuses browser cookies and `Referer`, streams large video files to disk, detects file extensions from headers/magic bytes, filters by resolution/format, auto-converts raster images, and skips duplicate files via SHA-256 hashing.
 - **Offline HTML gallery viewer**: automatically generates `gallerie/index.html` and `gallerie/manifest.json` so you can browse, search, and zoom all downloaded images and videos locally in your browser.
+- **Local Web UI dashboard (`--web`)**: launch a zero-dependency local browser dashboard (`http://127.0.0.1:8765`) to paste bulk URLs, configure options, monitor live worker logs/progress, dedupe, ZIP, and browse `gallerie/` in one place.
 - **Windows quick launcher**: includes `swarmdl.bat` for double-click or terminal use with UTF-8 output enabled.
 
 ## Requirements
@@ -52,6 +53,7 @@ swarmdl
 swarmdl https://example.com
 swarmdl -f urls.txt -w 4 --convert jpg --zip
 swarmdl --stats
+swarmdl --web
 ```
 
 ### Windows batch launcher (`swarmdl.bat`)
@@ -149,6 +151,9 @@ You can feed a batch of URLs in any of these ways:
 | `--stats` | `false` | Display a table of downloaded folders, counts, and disk usage, then exit |
 | `--skip-existing` | `false` | Skip URLs already recorded in `<output>/manifest.json` whose folders still exist |
 | `--dedupe` | `false` | Scan all folders in `<output>/` and remove cross-folder duplicate media (combine with `--dry-run` to preview) |
+| `--web` | `false` | Launch the local browser Web UI dashboard |
+| `--port` | `8765` | Port for the local Web UI server |
+| `--no-browser` | `false` | Do not auto-open the browser when starting `--web` |
 
 ## Output Structure
 
@@ -179,7 +184,8 @@ SwarmDL/
 │   ├── queue_runner.py     # Bulk URL queue & concurrent Playwright workers
 │   ├── extractor.py        # Playwright DOM, pagination & network media extraction
 │   ├── downloader.py       # Async image/video downloader & yt-dlp integration
-│   ├── gallery_index.py    # Offline HTML gallery viewer & manifest generator
+│   ├── gallery_index.py    # Offline HTML gallery viewer, stats & dedupe
+│   ├── web_ui.py           # Zero-dependency local Web UI dashboard & JSON API
 │   └── utils.py            # URL normalization, cookies, filtering & image conversion
 └── tests/
     └── test_scraper.py     # Unit & end-to-end Playwright tests
