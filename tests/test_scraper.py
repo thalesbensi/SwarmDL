@@ -251,6 +251,17 @@ class UtilsTests(unittest.TestCase):
         apply_interactive_setting(args, "sequential", "on")
         self.assertTrue(args.sequential)
 
+    def test_auto_scroll_parsing(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args(["--scrolls", "auto"])
+        self.assertEqual(args.scrolls, "auto")
+
+        args2 = parser.parse_args([])
+        apply_interactive_setting(args2, "scrolls", "auto")
+        self.assertEqual(args2.scrolls, "auto")
+        apply_interactive_setting(args2, "scrolls", "7")
+        self.assertEqual(args2.scrolls, 7)
+
 
 class _MockGalleryHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: object) -> None:  # noqa: A002

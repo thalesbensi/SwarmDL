@@ -166,7 +166,7 @@ async def _extract_with_context(
     context: BrowserContext,
     url: str,
     *,
-    scroll_passes: int,
+    scroll_passes: int | str,
     scroll_delay_ms: int,
     timeout_ms: int,
     max_pages: int = 1,
@@ -245,20 +245,35 @@ async def _extract_with_context(
                 notify(f"{page_prefix}Network still active; continuing after initial wait...")
 
             # Auto-scroll to trigger IntersectionObserver & lazy-loaded galleries
-            if scroll_passes > 0:
+            is_auto_scroll = isinstance(scroll_passes, str) and scroll_passes.lower() == "auto"
+            max_scrolls = 50 if is_auto_scroll else max(0, int(scroll_passes))
+            if max_scrolls > 0:
                 last_height = await page.evaluate("() => document.body ? document.body.scrollHeight : 0")
-                for i in range(scroll_passes):
-                    notify(f"{page_prefix}Scrolling page ({i + 1}/{scroll_passes}, height: {last_height}px)...")
+                last_media_count = await page.evaluate(
+                    "() => document.querySelectorAll('img, video').length"
+                )
+                stable_rounds = 0
+                for i in range(max_scrolls):
+                    label = f"auto #{i + 1}" if is_auto_scroll else f"{i + 1}/{max_scrolls}"
+                    notify(f"{page_prefix}Scrolling page ({label}, height: {last_height}px)...")
                     await page.evaluate("() => window.scrollBy(0, Math.floor(window.innerHeight * 0.9))")
                     await asyncio.sleep(scroll_delay_ms / 1000.0)
                     new_height = await page.evaluate("() => document.body ? document.body.scrollHeight : 0")
+                    new_media_count = await page.evaluate(
+                        "() => document.querySelectorAll('img, video').length"
+                    )
                     at_bottom = await page.evaluate(
                         "() => (window.innerHeight + window.scrollY) >= (document.body ? document.body.scrollHeight : 0) - 5"
                     )
-                    if at_bottom and new_height == last_height and i >= 1:
-                        notify(f"{page_prefix}Reached bottom of page.")
-                        break
+                    if at_bottom and new_height == last_height and new_media_count == last_media_count:
+                        stable_rounds += 1
+                        if (is_auto_scroll and stable_rounds >= 2) or (not is_auto_scroll and i >= 1):
+                            notify(f"{page_prefix}Reached bottom of page (stabilized after {i + 1} pass(es)).")
+                            break
+                    else:
+                        stable_rounds = 0
                     last_height = new_height
+                    last_media_count = new_media_count
 
                 # Scroll back to top and wait briefly for any triggered network media
                 await page.evaluate("() => window.scrollTo(0, 0)")
@@ -343,7 +358,7 @@ async def _extract_with_browser(
     browser: Browser,
     url: str,
     *,
-    scroll_passes: int,
+    scroll_passes: int | str,
     scroll_delay_ms: int,
     timeout_ms: int,
     max_pages: int = 1,
@@ -370,7 +385,7 @@ async def _extract_with_browser(
 async def extract_media_from_url(
     url: str,
     *,
-    scroll_passes: int = 5,
+    scroll_passes: int | str = 5,
     scroll_delay_ms: int = 800,
     timeout_ms: int = 30_000,
     max_pages: int = 1,

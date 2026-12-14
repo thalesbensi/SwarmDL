@@ -101,6 +101,19 @@ def _log(target_console: Console, level: str, style: str, message: str, *, prefi
     target_console.print(f"[dim][{_timestamp()}][/dim] {pfx}[{style}][{level:<5}][/{style}] {message}")
 
 
+def _parse_scrolls_arg(value: str) -> int | str:
+    cleaned = value.strip().lower()
+    if cleaned == "auto":
+        return "auto"
+    try:
+        n = int(cleaned)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("scrolls must be a non-negative integer or 'auto'.") from exc
+    if n < 0:
+        raise argparse.ArgumentTypeError("scrolls must be >= 0 or 'auto'.")
+    return n
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="swarmdl",
@@ -139,9 +152,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--scrolls",
-        type=int,
+        type=_parse_scrolls_arg,
         default=5,
-        help="Number of auto-scroll passes to trigger lazy-loaded media (default: 5).",
+        help="Number of auto-scroll passes or 'auto' to scroll until the page stops growing (default: 5).",
     )
     parser.add_argument(
         "--pages",
@@ -361,7 +374,7 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
 
             extraction = await extract_media_from_url(
                 url,
-                scroll_passes=max(0, args.scrolls),
+                scroll_passes=args.scrolls if isinstance(args.scrolls, str) else max(0, args.scrolls),
                 timeout_ms=max(5, args.timeout) * 1000,
                 max_pages=max(1, getattr(args, "pages", 1)),
                 headed=args.headed,
@@ -665,7 +678,7 @@ async def scrape_bulk_urls(raw_urls: list[str], args: argparse.Namespace) -> int
                 args.output,
                 workers=worker_count,
                 media_mode=media_mode,
-                scroll_passes=max(0, args.scrolls),
+                scroll_passes=args.scrolls if isinstance(args.scrolls, str) else max(0, args.scrolls),
                 max_pages=max(1, getattr(args, "pages", 1)),
                 concurrency=args.concurrency,
                 min_bytes=args.min_bytes,
@@ -780,9 +793,12 @@ def apply_interactive_setting(args: argparse.Namespace, key: str, raw_value: str
         return f"pages = {args.pages}"
 
     if opt == "scrolls":
+        if low == "auto":
+            args.scrolls = "auto"
+            return "scrolls = auto"
         n = int(val_unquoted)
         if n < 0:
-            raise ValueError("scrolls must be >= 0.")
+            raise ValueError("scrolls must be >= 0 or 'auto'.")
         args.scrolls = n
         return f"scrolls = {args.scrolls}"
 
@@ -899,7 +915,7 @@ def _print_config(args: argparse.Namespace) -> None:
     table.add_row("media", str(args.media), "set media images | videos | all")
     table.add_row("workers", str(args.workers), "set workers 4")
     table.add_row("pages", str(getattr(args, "pages", 1)), "set pages 3")
-    table.add_row("scrolls", str(args.scrolls), "set scrolls 10")
+    table.add_row("scrolls", str(args.scrolls), "set scrolls 10 | auto")
     table.add_row("concurrency", str(args.concurrency), "set concurrency 8")
     table.add_row("min-bytes", str(args.min_bytes), "set min-bytes 10240")
     table.add_row("min-width", f"{getattr(args, 'min_width', 0)}px", "set min-width 800")
