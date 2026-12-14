@@ -103,7 +103,7 @@ You can feed a batch of URLs in any of these ways:
   - Type `file urls.txt` to load a file directly
   - Type `retry` to re-run any failed URLs saved in `gallerie/failed_urls.txt`
   - Type `config` to view all current session settings
-  - Type `set <option> <value>` to change any setting on the fly (e.g., `set workers 5`, `set pages 3`, `set min-width 800`, `set formats jpg,png`, `set convert jpg`, `set cookies cookies.txt`, `set media videos`, `set index off`)
+  - Type `set <option> <value>` to change any setting on the fly (e.g., `set workers 5`, `set pages 3`, `set scrolls auto`, `set smart-filter on`, `set min-width 800`, `set formats jpg,png`, `set convert jpg`, `set delay 1.5`, `set cookies cookies.txt`, `set media videos`, `set index off`)
   - Type `save` / `reset` to persist or clear default settings, or `preset save|load|list|delete <name>` to manage named presets
   - Type `web` to launch the Local Web UI dashboard in your browser (`http://127.0.0.1:8765`)
   - Type `index` to rebuild `gallerie/index.html` on demand, `open` to launch it in your browser, `open-last` to open the last downloaded folder, `list`/`stats` to inspect downloaded folders and disk usage, `dedupe` to clean cross-folder duplicates, or `zip [folder]` to pack a folder into a `.zip` archive
@@ -122,17 +122,17 @@ You can feed a batch of URLs in any of these ways:
 
 **Examples**:
 ```powershell
-# Download only images and skip tiny icons (< 10 KB)
-.\swarmdl.bat https://example.com --media images --min-bytes 10240
+# Smart-filter out banners/icons/UI chrome, auto-scroll, and convert to JPG
+swarmdl https://example.com --smart-filter --scrolls auto --convert jpg
 
-# Download only videos with extra scrolling for lazy-loaded pages
-.\swarmdl.bat https://example.com --media videos --scrolls 10
+# Download only videos across 3 paginated pages and pack into a ZIP
+swarmdl https://example.com --media videos --pages 3 --zip
 
-# Save to a custom output folder and watch the browser window
-.\swarmdl.bat https://example.com -o downloads --headed
+# Bulk scrape from a file with 4 workers, polite delay, and skip already-scraped URLs
+swarmdl -f urls.txt -w 4 --delay 1.5 --skip-existing
 
-# Hide per-file log lines and show only the progress bar and summary
-.\swarmdl.bat https://example.com --quiet
+# Preview discovered media without downloading anything
+swarmdl https://example.com --dry-run
 ```
 
 ### CLI Options
@@ -142,7 +142,7 @@ You can feed a batch of URLs in any of these ways:
 | `urls` | *(interactive)* | One or more URLs to scrape. Omit (with no `--file`) to enter interactive mode |
 | `-f, --file` | *(none)* | Text file containing URLs to scrape in bulk (one or more per line, `#` comments ignored) |
 | `-w, --workers` | `3` | Number of concurrent Playwright workers for bulk URL scraping |
-| `-o, --output` | `gallerie` | Base output folder |
+| `-o, --output` | `<project>/gallerie` | Base output folder (defaults to the project's `gallerie/` folder regardless of CWD) |
 | `--media` | `all` | Media types to download: `all`, `images`, or `videos` |
 | `--scrolls` | `5` | Number of scroll passes, or `auto` to scroll until the page stops loading new content |
 | `--pages` | `1` | Max pages to crawl per URL by following pagination "Next" links |
@@ -177,36 +177,41 @@ You can feed a batch of URLs in any of these ways:
 
 ## Output Structure
 
-Each scraped URL is saved in its own subfolder inside `gallerie/`:
+By default, every scraped URL is saved in its own subfolder inside the project's `gallerie/` directory (no matter which folder you run `swarmdl` from):
 
 ```text
 gallerie/
 ├── index.html              # Offline gallery viewer (search, filter, lightbox)
 ├── manifest.json           # Scraped URL metadata
+├── failed_urls.txt         # Created only when URLs fail (used by --retry-failed / retry)
 ├── example.com/
 │   ├── hero.jpg
 │   └── banner.png
-└── example.com_gallery_cats_3f8a1c/
-    ├── photo_01.webp
-    └── clip.mp4
+├── example.com_gallery_cats_3f8a1c/
+│   ├── photo_01.webp
+│   └── clip.mp4
+└── example.com_gallery_cats_3f8a1c.zip   # Optional archive when --zip is used
 ```
 
 ## Project Structure
 
 ```text
-SwarmDL/
+swarmdl/
+├── .github/workflows/
+│   └── tests.yml           # GitHub Actions CI workflow (unittest + Playwright)
 ├── pyproject.toml          # Package metadata & `swarmdl` console script entry point
 ├── scraper.py              # CLI entry point
 ├── swarmdl.bat             # Windows launcher (UTF-8 + venv)
 ├── requirements.txt        # Python dependencies
 ├── image_scraper/
-│   ├── cli.py              # Interactive prompt, bulk CLI, live logs & summaries
-│   ├── queue_runner.py     # Bulk URL queue & concurrent Playwright workers
-│   ├── extractor.py        # Playwright DOM, pagination & network media extraction
+│   ├── cli.py              # Interactive prompt, ASCII banner, bulk CLI & live logs
+│   ├── config_store.py     # Persistent default settings & named presets (~/.swarmdl_config.json)
+│   ├── queue_runner.py     # Bulk URL queue, parallel Playwright workers & failed URL retry
+│   ├── extractor.py        # Playwright DOM, smart-filter, pagination & network extraction
 │   ├── downloader.py       # Async image/video downloader & yt-dlp integration
-│   ├── gallery_index.py    # Offline HTML gallery viewer, stats & dedupe
+│   ├── gallery_index.py    # Offline HTML gallery viewer, stats & cross-folder dedupe
 │   ├── web_ui.py           # Zero-dependency local Web UI dashboard & JSON API
-│   └── utils.py            # URL normalization, cookies, filtering & image conversion
+│   └── utils.py            # URL normalization, cookies, filtering, conversion & ZIP export
 └── tests/
     └── test_scraper.py     # Unit & end-to-end Playwright tests
 ```
