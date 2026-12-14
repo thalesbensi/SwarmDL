@@ -400,6 +400,48 @@ def load_netscape_cookies(path: Path) -> list[dict[str, object]]:
     return cookies
 
 
+def convert_image_bytes(data: bytes, current_ext: str, target_format: str) -> tuple[bytes, str]:
+    """Convert raster image bytes to target_format ('jpg', 'png', or 'webp') using Pillow.
+
+    Leaves SVG and animated GIFs unchanged, and returns original bytes if already in target format.
+    """
+    fmt = target_format.strip().lower().lstrip(".")
+    if fmt == "jpeg":
+        fmt = "jpg"
+    if fmt not in {"jpg", "png", "webp"}:
+        return data, current_ext
+
+    target_ext = f".{fmt}"
+    if current_ext.lower() == ".svg" or current_ext.lower() == target_ext:
+        return data, current_ext
+
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(data)) as img:
+            # Preserve animated GIFs / WebPs rather than flattening them to a single frame
+            if getattr(img, "is_animated", False) and getattr(img, "n_frames", 1) > 1:
+                return data, current_ext
+
+            out = io.BytesIO()
+            if fmt == "jpg":
+                if img.mode in {"RGBA", "LA"} or (img.mode == "P" and "transparency" in img.info):
+                    rgba = img.convert("RGBA")
+                    bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                    bg.paste(rgba, mask=rgba.split()[-1])
+                    rgb = bg
+                else:
+                    rgb = img.convert("RGB")
+                rgb.save(out, format="JPEG", quality=92, optimize=True)
+            elif fmt == "png":
+                img.save(out, format="PNG", optimize=True)
+            else:
+                img.save(out, format="WEBP", quality=90)
+            return out.getvalue(), target_ext
+    except Exception:
+        return data, current_ext
+
+
 def decode_data_uri(data_uri: str) -> tuple[bytes, str] | None:
     """Decode a data:image/... URI into (raw_bytes, extension)."""
     match = re.match(r"^data:(image/[a-zA-Z0-9.+-]+)(;[^,]*)?,(.*)$", data_uri, re.DOTALL)

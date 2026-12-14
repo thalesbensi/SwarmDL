@@ -18,6 +18,7 @@ from image_scraper.queue_runner import (
     prepare_url_queue,
 )
 from image_scraper.utils import (
+    convert_image_bytes,
     decode_data_uri,
     detect_image_extension,
     detect_video_extension,
@@ -131,6 +132,16 @@ class UtilsTests(unittest.TestCase):
             self.assertEqual(parsed[0]["secure"], True)
             self.assertEqual(parsed[1]["name"], "auth")
             self.assertEqual(parsed[1]["httpOnly"], True)
+
+    def test_convert_image_bytes(self) -> None:
+        jpg_bytes, ext = convert_image_bytes(PNG_RED, ".png", "jpg")
+        self.assertEqual(ext, ".jpg")
+        self.assertTrue(jpg_bytes.startswith(b"\xff\xd8\xff"))
+
+        # SVG should remain untouched
+        svg_out, svg_ext = convert_image_bytes(SVG_SAMPLE, ".svg", "jpg")
+        self.assertEqual(svg_ext, ".svg")
+        self.assertEqual(svg_out, SVG_SAMPLE)
 
 
 class _MockGalleryHandler(BaseHTTPRequestHandler):
@@ -452,6 +463,39 @@ class EndToEndScraperTests(unittest.TestCase):
                 saved = list((gallerie_dir / url_to_folder_name(url)).iterdir())
                 self.assertEqual(len(saved), 1)
                 self.assertEqual(saved[0].name, "private-img.png")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_auto_convert_images_to_jpg(self) -> None:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _MockGalleryHandler)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                gallerie_dir = Path(tmp) / "gallerie"
+                parser = build_parser()
+                args = parser.parse_args(
+                    [
+                        "--output",
+                        str(gallerie_dir),
+                        "--scrolls",
+                        "0",
+                        "--media",
+                        "images",
+                        "--convert",
+                        "jpg",
+                    ]
+                )
+                url = f"http://127.0.0.1:{port}/gallery-b"
+                rc = asyncio.run(scrape_single_url(url, args))
+                self.assertEqual(rc, 0)
+
+                saved = list((gallerie_dir / url_to_folder_name(url)).iterdir())
+                self.assertEqual(len(saved), 1)
+                self.assertEqual(saved[0].name, "photo.jpg")
+                self.assertTrue(saved[0].read_bytes().startswith(b"\xff\xd8\xff"))
         finally:
             server.shutdown()
             server.server_close()

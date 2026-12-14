@@ -111,6 +111,7 @@ You can feed a batch of URLs in any of these ways:
 | `--min-width` | `0` | Skip images narrower than this width in pixels |
 | `--min-height` | `0` | Skip images shorter than this height in pixels |
 | `--formats` | *(all)* | Comma-separated allowed file extensions (e.g. `jpg,png,webp,mp4`) |
+| `--convert` | *(none)* | Auto-convert downloaded raster images to `jpg`, `png`, or `webp` |
 | `--timeout` | `30` | Page load timeout in seconds |
 | `--headed` | `false` | Show the Chromium browser window while scraping |
 | `--cookies` | *(none)* | Path to a Netscape `cookies.txt` file for authenticated sites |

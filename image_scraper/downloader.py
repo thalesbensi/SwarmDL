@@ -12,6 +12,7 @@ import httpx
 
 from .utils import (
     build_unique_filepath,
+    convert_image_bytes,
     decode_data_uri,
     detect_image_extension,
     detect_video_extension,
@@ -119,6 +120,7 @@ async def download_media(
     min_width: int = 0,
     min_height: int = 0,
     allowed_formats: set[str] | None = None,
+    convert_to: str | None = None,
     timeout_seconds: float = 30.0,
     progress_callback: Callable[[DownloadEvent], None] | None = None,
 ) -> DownloadSummary:
@@ -190,13 +192,17 @@ async def download_media(
                     summary.skipped_duplicate += 1
                     return "duplicate", None, size_bytes, "duplicate content"
                 seen_hashes.add(digest)
-                filepath = build_unique_filepath(output_dir, url, ext, index)
-                filepath.write_bytes(data)
+                out_data, out_ext = (
+                    convert_image_bytes(data, ext, convert_to) if convert_to else (data, ext)
+                )
+                out_size = len(out_data)
+                filepath = build_unique_filepath(output_dir, url, out_ext, index)
+                filepath.write_bytes(out_data)
                 summary.saved += 1
                 summary.saved_images += 1
-                summary.total_bytes_saved += size_bytes
+                summary.total_bytes_saved += out_size
                 summary.saved_files.append(filepath)
-                return "saved", filepath.name, size_bytes, None
+                return "saved", filepath.name, out_size, None
 
         async def fetch_image(index: int, url: str) -> DownloadEvent:
             nonlocal completed

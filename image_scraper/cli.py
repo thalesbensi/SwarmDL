@@ -149,6 +149,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Comma-separated allowed file extensions (e.g. 'jpg,png,webp,mp4').",
     )
     parser.add_argument(
+        "--convert",
+        choices=["jpg", "png", "webp"],
+        default=None,
+        help="Automatically convert downloaded raster images to jpg, png, or webp.",
+    )
+    parser.add_argument(
         "--timeout",
         type=int,
         default=30,
@@ -428,6 +434,7 @@ async def scrape_single_url(raw_url: str, args: argparse.Namespace) -> int:
             min_width=max(0, getattr(args, "min_width", 0)),
             min_height=max(0, getattr(args, "min_height", 0)),
             allowed_formats=parse_allowed_formats(getattr(args, "formats", "")),
+            convert_to=getattr(args, "convert", None),
             progress_callback=on_progress,
         )
 
@@ -596,6 +603,7 @@ async def scrape_bulk_urls(raw_urls: list[str], args: argparse.Namespace) -> int
                 min_width=max(0, getattr(args, "min_width", 0)),
                 min_height=max(0, getattr(args, "min_height", 0)),
                 allowed_formats=parse_allowed_formats(getattr(args, "formats", "")),
+                convert_to=getattr(args, "convert", None),
                 timeout_ms=max(5, args.timeout) * 1000,
                 headed=args.headed,
                 cookies_file=getattr(args, "cookies", None),
