@@ -849,6 +849,36 @@ DASHBOARD_HTML = r"""<!doctype html>
       cursor: pointer;
     }
     #lb-cap { color: var(--muted); margin-top: 10px; font-size: 0.9rem; }
+    .confirm-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.82rem;
+      color: var(--text);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .undo-toast {
+      position: fixed;
+      bottom: 22px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--surface-2);
+      border: 1px solid var(--accent);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+      z-index: 1200;
+      font-size: 0.88rem;
+    }
   </style>
 </head>
 <body>
@@ -973,6 +1003,11 @@ DASHBOARD_HTML = r"""<!doctype html>
             <option value="image">Images</option>
             <option value="video">Videos</option>
           </select>
+          <label class="confirm-toggle" title="Ask for confirmation before deleting files or folders">
+            <input type="checkbox" id="opt-confirm-delete" checked onchange="saveConfirmDeletePref()" />
+            Confirm delete
+          </label>
+          <button class="btn secondary" id="btn-undo-delete" onclick="undoLastDelete()" disabled title="Revert last deletion (Ctrl+Z)">Undo</button>
           <button class="btn secondary" id="btn-sidebar-toggle" onclick="toggleSidebar()" title="Toggle directory sidebar">Hide Sidebar</button>
           <button class="btn secondary" id="btn-select-mode" onclick="toggleSelectMode()">Select</button>
           <button class="btn secondary" onclick="loadGallery()">Refresh</button>
@@ -1019,6 +1054,12 @@ DASHBOARD_HTML = r"""<!doctype html>
     <div id="lb-cap"></div>
   </div>
 
+  <div id="undo-toast" class="undo-toast hidden">
+    <span id="undo-toast-msg">Deleted item</span>
+    <button type="button" class="btn" style="padding:5px 12px;font-size:0.82rem;" onclick="undoToastAction()">Undo</button>
+    <button type="button" class="btn secondary" style="padding:5px 9px;font-size:0.8rem;" onclick="hideUndoToast()">&times;</button>
+  </div>
+
   <script>
     let activeJobId = null;
     let logCursor = 0;
@@ -1036,6 +1077,9 @@ DASHBOARD_HTML = r"""<!doctype html>
     let dragStartY = 0;
     let didDrag = false;
     let slideshowTimer = null;
+    let undoCount = 0;
+    let lastUndoId = null;
+    let undoToastTimer = null;
     let selectMode = false;
     let selectedKeys = new Set();
     let visibleKeys = [];
@@ -1251,9 +1295,65 @@ DASHBOARD_HTML = r"""<!doctype html>
       }
     }
 
+    function initConfirmDeletePref() {
+      const saved = localStorage.getItem("swarmdl_confirm_delete");
+      const cb = document.getElementById("opt-confirm-delete");
+      if (saved !== null) cb.checked = saved === "true";
+    }
+
+    function saveConfirmDeletePref() {
+      const cb = document.getElementById("opt-confirm-delete");
+      localStorage.setItem("swarmdl_confirm_delete", String(cb.checked));
+    }
+
+    function shouldConfirmDelete() {
+      return document.getElementById("opt-confirm-delete").checked;
+    }
+
+    function updateUndoButton(count) {
+      undoCount = Math.max(0, Number(count || 0));
+      const btn = document.getElementById("btn-undo-delete");
+      btn.disabled = undoCount === 0;
+      btn.textContent = undoCount > 0 ? `Undo (${undoCount})` : "Undo";
+    }
+
+    function showUndoToast(message, undoId) {
+      lastUndoId = undoId || null;
+      document.getElementById("undo-toast-msg").textContent = message;
+      document.getElementById("undo-toast").classList.remove("hidden");
+      if (undoToastTimer) clearTimeout(undoToastTimer);
+      undoToastTimer = setTimeout(hideUndoToast, 8000);
+    }
+
+    function hideUndoToast() {
+      if (undoToastTimer) {
+        clearTimeout(undoToastTimer);
+        undoToastTimer = null;
+      }
+      document.getElementById("undo-toast").classList.add("hidden");
+    }
+
+    async function undoToastAction() {
+      await undoLastDelete(lastUndoId);
+    }
+
+    async function undoLastDelete(specificId = null) {
+      const res = await fetch("/api/undo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(specificId ? { undo_id: specificId } : {}),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      updateUndoButton(data.remaining_undo);
+      hideUndoToast();
+      await loadGallery();
+    }
+
     async function loadGallery() {
       const res = await fetch("/api/gallery");
       galleryData = await res.json();
+      updateUndoButton(galleryData.undo_count || 0);
       document.getElementById("gallery-stats").textContent =
         `${galleryData.total_folders} folder(s) · ${galleryData.total_images} image(s) · ${galleryData.total_videos} video(s) · ${fmtBytes(galleryData.total_bytes)}`;
 
@@ -1404,15 +1504,19 @@ DASHBOARD_HTML = r"""<!doctype html>
 
     async function deleteSelectedFiles() {
       if (!selectedKeys.size) return;
-      if (!confirm(`Delete ${selectedKeys.size} selected file(s)?`)) return;
+      if (shouldConfirmDelete() && !confirm(`Delete ${selectedKeys.size} selected file(s)?`)) return;
+      const count = selectedKeys.size;
       const items = [...selectedKeys].map(parseItemKey);
-      await fetch("/api/batch-delete", {
+      const res = await fetch("/api/batch-delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ items }),
       });
+      const data = await res.json();
       selectedKeys.clear();
       updateSelectBar();
+      updateUndoButton(data.undo_count);
+      if (data.undo_id) showUndoToast(`Deleted ${count} file(s)`, data.undo_id);
       loadGallery();
     }
 
@@ -1564,23 +1668,29 @@ DASHBOARD_HTML = r"""<!doctype html>
     }
 
     async function deleteFile(folder, file) {
-      if (!confirm(`Delete "${file}" from "${folder}"?`)) return;
-      await fetch("/api/delete", {
+      if (shouldConfirmDelete() && !confirm(`Delete "${file}" from "${folder}"?`)) return;
+      const res = await fetch("/api/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ folder, file }),
       });
+      const data = await res.json();
+      updateUndoButton(data.undo_count);
+      if (data.undo_id) showUndoToast(`Deleted "${file}"`, data.undo_id);
       loadGallery();
     }
 
     async function deleteFolder(folder) {
-      if (!confirm(`Delete entire folder "${folder}" and all its files?`)) return;
-      await fetch("/api/delete", {
+      if (shouldConfirmDelete() && !confirm(`Delete entire folder "${folder}" and all its files?`)) return;
+      const res = await fetch("/api/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ folder }),
       });
+      const data = await res.json();
       if (selectedFolder === folder) selectedFolder = "__all__";
+      updateUndoButton(data.undo_count);
+      if (data.undo_id) showUndoToast(`Deleted folder "${folder}"`, data.undo_id);
       loadGallery();
     }
 
@@ -1709,12 +1819,15 @@ DASHBOARD_HTML = r"""<!doctype html>
     async function deleteCurrentLb() {
       if (!lightboxItems.length) return;
       const item = lightboxItems[lightboxIdx];
-      if (!confirm(`Delete "${item.file}" from "${item.folder}"?`)) return;
-      await fetch("/api/delete", {
+      if (shouldConfirmDelete() && !confirm(`Delete "${item.file}" from "${item.folder}"?`)) return;
+      const res = await fetch("/api/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ folder: item.folder, file: item.file }),
       });
+      const data = await res.json();
+      updateUndoButton(data.undo_count);
+      if (data.undo_id) showUndoToast(`Deleted "${item.file}"`, data.undo_id);
       lightboxItems.splice(lightboxIdx, 1);
       if (!lightboxItems.length) {
         closeLb();
@@ -1758,6 +1871,15 @@ DASHBOARD_HTML = r"""<!doctype html>
     });
 
     document.addEventListener("keydown", e => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        const galleryVisible = !document.getElementById("view-gallery").classList.contains("hidden");
+        const activeTag = (document.activeElement && document.activeElement.tagName || "").toLowerCase();
+        if (galleryVisible && undoCount > 0 && activeTag !== "input" && activeTag !== "textarea") {
+          e.preventDefault();
+          undoLastDelete();
+          return;
+        }
+      }
       const lb = document.getElementById("lightbox");
       if (!lb.classList.contains("open")) return;
       if (e.key === "Escape") closeLb();
@@ -1795,6 +1917,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       if (file) await loadFileIntoTextarea(file);
     });
 
+    initConfirmDeletePref();
     loadPresets();
 
     function escapeHtml(s) {
@@ -1809,6 +1932,169 @@ DASHBOARD_HTML = r"""<!doctype html>
 """
 
 
+class TrashManager:
+    """Soft-delete trash bin inside gallery/.trash/ with full undo/revert recovery."""
+
+    def __init__(self, base_dir: Path) -> None:
+        self.base_dir = base_dir
+        self.trash_root = base_dir / ".trash"
+        self._stack: list[dict[str, Any]] = []
+        self._lock = threading.Lock()
+
+    def undo_count(self) -> int:
+        with self._lock:
+            return len(self._stack)
+
+    def _unique_dest(self, dest: Path) -> Path:
+        if not dest.exists():
+            return dest
+        counter = 2
+        while True:
+            candidate = dest.parent / f"{dest.stem}_{counter}{dest.suffix}"
+            if not candidate.exists():
+                return candidate
+            counter += 1
+
+    def trash_file(self, folder: str, file_name: str, file_path: Path) -> str:
+        undo_id = uuid.uuid4().hex[:10]
+        bucket = self.trash_root / undo_id
+        bucket.mkdir(parents=True, exist_ok=True)
+        stored = bucket / file_name
+        shutil.move(str(file_path), str(stored))
+        with self._lock:
+            self._stack.append(
+                {
+                    "id": undo_id,
+                    "kind": "file",
+                    "label": file_name,
+                    "folder": folder,
+                    "file": file_name,
+                    "stored": str(stored),
+                    "bucket": str(bucket),
+                }
+            )
+        return undo_id
+
+    def trash_folder(
+        self,
+        folder: str,
+        folder_path: Path,
+        zip_path: Path | None,
+        manifest_entry: dict[str, Any] | None,
+    ) -> str:
+        undo_id = uuid.uuid4().hex[:10]
+        bucket = self.trash_root / undo_id
+        bucket.mkdir(parents=True, exist_ok=True)
+        stored_dir = bucket / "folder"
+        shutil.move(str(folder_path), str(stored_dir))
+        stored_zip: str | None = None
+        if zip_path is not None and zip_path.is_file():
+            zdest = bucket / zip_path.name
+            shutil.move(str(zip_path), str(zdest))
+            stored_zip = str(zdest)
+        with self._lock:
+            self._stack.append(
+                {
+                    "id": undo_id,
+                    "kind": "folder",
+                    "label": folder,
+                    "folder": folder,
+                    "stored_dir": str(stored_dir),
+                    "stored_zip": stored_zip,
+                    "manifest_entry": manifest_entry,
+                    "bucket": str(bucket),
+                }
+            )
+        return undo_id
+
+    def trash_batch(self, items: list[tuple[str, str, Path]]) -> str:
+        undo_id = uuid.uuid4().hex[:10]
+        bucket = self.trash_root / undo_id
+        bucket.mkdir(parents=True, exist_ok=True)
+        entries: list[dict[str, str]] = []
+        for idx, (folder, file_name, fpath) in enumerate(items, start=1):
+            stored = bucket / f"{idx:04d}_{file_name}"
+            shutil.move(str(fpath), str(stored))
+            entries.append({"folder": folder, "file": file_name, "stored": str(stored)})
+        with self._lock:
+            self._stack.append(
+                {
+                    "id": undo_id,
+                    "kind": "batch",
+                    "label": f"{len(entries)} file(s)",
+                    "entries": entries,
+                    "bucket": str(bucket),
+                }
+            )
+        return undo_id
+
+    def undo(self, undo_id: str | None = None) -> dict[str, Any] | None:
+        with self._lock:
+            if not self._stack:
+                return None
+            if undo_id:
+                idx = next((i for i, e in enumerate(self._stack) if e["id"] == undo_id), None)
+                if idx is None:
+                    return None
+                entry = self._stack.pop(idx)
+            else:
+                entry = self._stack.pop()
+            remaining = len(self._stack)
+
+        kind = entry["kind"]
+        restored = 0
+        if kind == "file":
+            stored = Path(entry["stored"])
+            if stored.is_file():
+                dest_dir = self.base_dir / entry["folder"]
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                dest = self._unique_dest(dest_dir / entry["file"])
+                shutil.move(str(stored), str(dest))
+                restored = 1
+        elif kind == "folder":
+            stored_dir = Path(entry["stored_dir"])
+            if stored_dir.is_dir():
+                dest = self.base_dir / entry["folder"]
+                if dest.exists():
+                    dest = self._unique_dest(dest)
+                shutil.move(str(stored_dir), str(dest))
+                restored = 1
+                if entry.get("stored_zip"):
+                    sz = Path(entry["stored_zip"])
+                    if sz.is_file():
+                        shutil.move(str(sz), str(self.base_dir / f"{dest.name}.zip"))
+                if entry.get("manifest_entry"):
+                    manifest_path = self.base_dir / "manifest.json"
+                    mdata: dict[str, Any] = {}
+                    if manifest_path.is_file():
+                        try:
+                            loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+                            if isinstance(loaded, dict):
+                                mdata = loaded
+                        except Exception:
+                            mdata = {}
+                    mdata[dest.name] = entry["manifest_entry"]
+                    manifest_path.write_text(json.dumps(mdata, indent=2, ensure_ascii=False), encoding="utf-8")
+        elif kind == "batch":
+            for sub in entry["entries"]:
+                stored = Path(sub["stored"])
+                if stored.is_file():
+                    dest_dir = self.base_dir / sub["folder"]
+                    dest_dir.mkdir(parents=True, exist_ok=True)
+                    dest = self._unique_dest(dest_dir / sub["file"])
+                    shutil.move(str(stored), str(dest))
+                    restored += 1
+
+        bucket = Path(entry["bucket"])
+        shutil.rmtree(bucket, ignore_errors=True)
+        return {
+            "restored": restored,
+            "kind": kind,
+            "label": entry["label"],
+            "remaining_undo": remaining,
+        }
+
+
 def create_web_server(
     output_dir: Path,
     *,
@@ -1820,6 +2106,7 @@ def create_web_server(
     output_dir.mkdir(parents=True, exist_ok=True)
     base_resolved = output_dir.resolve()
     manager = WebJobManager(output_dir)
+    trash = TrashManager(base_resolved)
 
     class SwarmDLWebHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:  # noqa: A002
@@ -1855,7 +2142,9 @@ def create_web_server(
                 return
 
             if path == "/api/gallery":
-                self._send_json(HTTPStatus.OK, _list_gallery_payload(output_dir))
+                payload = _list_gallery_payload(output_dir)
+                payload["undo_count"] = trash.undo_count()
+                self._send_json(HTTPStatus.OK, payload)
                 return
 
             if path == "/api/presets":
@@ -1973,31 +2262,52 @@ def create_web_server(
                     if not file_target.is_relative_to(folder_target) or not file_target.is_file():
                         self._send_json(HTTPStatus.NOT_FOUND, {"error": "File not found"})
                         return
-                    file_target.unlink()
+                    undo_id = trash.trash_file(folder_name, file_name, file_target)
                     if (output_dir / "index.html").is_file():
                         build_gallery_index(output_dir)
-                    self._send_json(HTTPStatus.OK, {"deleted": "file", "folder": folder_name, "file": file_name})
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "deleted": "file",
+                            "folder": folder_name,
+                            "file": file_name,
+                            "undo_id": undo_id,
+                            "undo_count": trash.undo_count(),
+                        },
+                    )
                     return
 
                 if not folder_target.is_dir():
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Folder not found"})
                     return
-                shutil.rmtree(folder_target)
                 zip_sibling = base_resolved / f"{folder_name}.zip"
-                if zip_sibling.is_file():
-                    zip_sibling.unlink(missing_ok=True)
+                manifest_entry = None
                 manifest_path = output_dir / "manifest.json"
                 if manifest_path.is_file():
                     try:
                         mdata = json.loads(manifest_path.read_text(encoding="utf-8"))
                         if isinstance(mdata, dict) and folder_name in mdata:
-                            del mdata[folder_name]
+                            manifest_entry = mdata.pop(folder_name)
                             manifest_path.write_text(json.dumps(mdata, indent=2, ensure_ascii=False), encoding="utf-8")
                     except Exception:
                         pass
+                undo_id = trash.trash_folder(
+                    folder_name,
+                    folder_target,
+                    zip_sibling if zip_sibling.is_file() else None,
+                    manifest_entry,
+                )
                 if (output_dir / "index.html").is_file():
                     build_gallery_index(output_dir)
-                self._send_json(HTTPStatus.OK, {"deleted": "folder", "folder": folder_name})
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "deleted": "folder",
+                        "folder": folder_name,
+                        "undo_id": undo_id,
+                        "undo_count": trash.undo_count(),
+                    },
+                )
                 return
 
             if path == "/api/rename-folder":
@@ -2052,7 +2362,7 @@ def create_web_server(
                 if not isinstance(items, list):
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Expected items list"})
                     return
-                deleted_count = 0
+                to_trash: list[tuple[str, str, Path]] = []
                 for item in items:
                     if not isinstance(item, dict):
                         continue
@@ -2062,11 +2372,25 @@ def create_web_server(
                         continue
                     ftarget = (base_resolved / fname / file_name).resolve()
                     if ftarget.is_relative_to(base_resolved) and ftarget.is_file():
-                        ftarget.unlink()
-                        deleted_count += 1
-                if deleted_count and (output_dir / "index.html").is_file():
+                        to_trash.append((fname, file_name, ftarget))
+                undo_id = trash.trash_batch(to_trash) if to_trash else None
+                if to_trash and (output_dir / "index.html").is_file():
                     build_gallery_index(output_dir)
-                self._send_json(HTTPStatus.OK, {"deleted": deleted_count})
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"deleted": len(to_trash), "undo_id": undo_id, "undo_count": trash.undo_count()},
+                )
+                return
+
+            if path == "/api/undo":
+                undo_id = str(body.get("undo_id", "") or "").strip() or None
+                restored = trash.undo(undo_id)
+                if restored is None:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Nothing to undo"})
+                    return
+                if (output_dir / "index.html").is_file():
+                    build_gallery_index(output_dir)
+                self._send_json(HTTPStatus.OK, restored)
                 return
 
             if path == "/api/batch-zip":

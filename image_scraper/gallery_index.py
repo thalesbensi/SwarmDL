@@ -82,7 +82,10 @@ def collect_gallery_stats(base_dir: Path) -> list[dict[str, object]]:
             manifest = {}
 
     rows: list[dict[str, object]] = []
-    for subdir in sorted((p for p in base_dir.iterdir() if p.is_dir()), key=lambda p: p.name.lower()):
+    for subdir in sorted(
+        (p for p in base_dir.iterdir() if p.is_dir() and not p.name.startswith(".")),
+        key=lambda p: p.name.lower(),
+    ):
         img_count = 0
         vid_count = 0
         other_count = 0
@@ -143,7 +146,10 @@ def dedupe_gallery(
     bytes_reclaimed = 0
 
     media_exts = KNOWN_IMAGE_EXTS | KNOWN_VIDEO_EXTS
-    for subdir in sorted((p for p in base_dir.iterdir() if p.is_dir()), key=lambda p: p.name.lower()):
+    for subdir in sorted(
+        (p for p in base_dir.iterdir() if p.is_dir() and not p.name.startswith(".")),
+        key=lambda p: p.name.lower(),
+    ):
         for file_path in sorted((f for f in subdir.iterdir() if f.is_file()), key=lambda f: f.name.lower()):
             if file_path.suffix.lower() not in media_exts:
                 continue
@@ -180,7 +186,10 @@ def build_gallery_index(base_dir: Path) -> Path:
     total_images = 0
     total_videos = 0
 
-    for subdir in sorted((p for p in base_dir.iterdir() if p.is_dir()), key=lambda p: p.name.lower()):
+    for subdir in sorted(
+        (p for p in base_dir.iterdir() if p.is_dir() and not p.name.startswith(".")),
+        key=lambda p: p.name.lower(),
+    ):
         images: list[str] = []
         videos: list[str] = []
         for file_path in sorted((f for f in subdir.iterdir() if f.is_file()), key=lambda f: f.name.lower()):

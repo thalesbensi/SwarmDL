@@ -959,6 +959,8 @@ class EndToEndScraperTests(unittest.TestCase):
                         self.assertIn("moveSelectedFiles", r_home.text)
                         self.assertIn("lb-video", r_home.text)
                         self.assertIn("applyImgTransform", r_home.text)
+                        self.assertIn("opt-confirm-delete", r_home.text)
+                        self.assertIn("btn-undo-delete", r_home.text)
 
                         # 2. Trigger scrape via API
                         target_url = f"http://127.0.0.1:{gallery_port}/gallery-b"
@@ -1050,7 +1052,13 @@ class EndToEndScraperTests(unittest.TestCase):
                         self.assertEqual(r_bdel.json()["deleted"], 1)
                         self.assertFalse((gallery_dir / "curated_picks" / "photo.png").exists())
 
-                        # 10. Delete folder via API (and reject path traversal)
+                        # Undo batch delete restores photo.png
+                        r_undo1 = client.post(f"{base_url}/api/undo", json={})
+                        self.assertEqual(r_undo1.status_code, 200)
+                        self.assertEqual(r_undo1.json()["restored"], 1)
+                        self.assertTrue((gallery_dir / "curated_picks" / "photo.png").is_file())
+
+                        # 10. Delete folder via API & undo restore (and reject path traversal)
                         r_del_bad = client.post(f"{base_url}/api/delete", json={"folder": "../outside"})
                         self.assertEqual(r_del_bad.status_code, 403)
 
@@ -1060,6 +1068,17 @@ class EndToEndScraperTests(unittest.TestCase):
                         )
                         self.assertEqual(r_del_folder.status_code, 200)
                         self.assertFalse((gallery_dir / folder_name).exists())
+
+                        # .trash must not appear in /api/gallery
+                        g_after_del = client.get(f"{base_url}/api/gallery").json()
+                        self.assertNotIn(".trash", [f["name"] for f in g_after_del["folders"]])
+                        self.assertEqual(g_after_del["undo_count"], 1)
+
+                        # Undo folder delete restores folder and its .zip
+                        r_undo2 = client.post(f"{base_url}/api/undo", json={})
+                        self.assertEqual(r_undo2.status_code, 200)
+                        self.assertTrue((gallery_dir / folder_name).is_dir())
+                        self.assertTrue((gallery_dir / f"{folder_name}.zip").is_file())
                 finally:
                     web_server.shutdown()
                     web_server.server_close()
