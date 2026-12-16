@@ -961,6 +961,7 @@ class EndToEndScraperTests(unittest.TestCase):
                         self.assertIn("applyImgTransform", r_home.text)
                         self.assertIn("opt-confirm-delete", r_home.text)
                         self.assertIn("btn-undo-delete", r_home.text)
+                        self.assertIn("btn-flush-trash", r_home.text)
 
                         # 2. Trigger scrape via API
                         target_url = f"http://127.0.0.1:{gallery_port}/gallery-b"
@@ -1079,6 +1080,21 @@ class EndToEndScraperTests(unittest.TestCase):
                         self.assertEqual(r_undo2.status_code, 200)
                         self.assertTrue((gallery_dir / folder_name).is_dir())
                         self.assertTrue((gallery_dir / f"{folder_name}.zip").is_file())
+
+                        # 11. Flush trash permanently clears .trash
+                        r_del_again = client.post(
+                            f"{base_url}/api/delete",
+                            json={"folder": "curated_picks", "file": "photo.png"},
+                        )
+                        self.assertEqual(r_del_again.status_code, 200)
+                        self.assertTrue((gallery_dir / ".trash").is_dir())
+
+                        r_flush = client.post(f"{base_url}/api/flush-trash", json={})
+                        self.assertEqual(r_flush.status_code, 200)
+                        self.assertEqual(r_flush.json()["cleared"], 1)
+                        self.assertGreater(r_flush.json()["bytes_freed"], 0)
+                        self.assertFalse((gallery_dir / ".trash").exists())
+                        self.assertEqual(client.post(f"{base_url}/api/undo", json={}).status_code, 404)
                 finally:
                     web_server.shutdown()
                     web_server.server_close()

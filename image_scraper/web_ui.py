@@ -1008,6 +1008,7 @@ DASHBOARD_HTML = r"""<!doctype html>
             Confirm delete
           </label>
           <button class="btn secondary" id="btn-undo-delete" onclick="undoLastDelete()" disabled title="Revert last deletion (Ctrl+Z)">Undo</button>
+          <button class="btn danger" id="btn-flush-trash" onclick="flushTrash()" disabled title="Permanently empty gallery/.trash">Flush Trash</button>
           <button class="btn secondary" id="btn-sidebar-toggle" onclick="toggleSidebar()" title="Toggle directory sidebar">Hide Sidebar</button>
           <button class="btn secondary" id="btn-select-mode" onclick="toggleSelectMode()">Select</button>
           <button class="btn secondary" onclick="loadGallery()">Refresh</button>
@@ -1078,6 +1079,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     let didDrag = false;
     let slideshowTimer = null;
     let undoCount = 0;
+    let trashBytes = 0;
     let lastUndoId = null;
     let undoToastTimer = null;
     let selectMode = false;
@@ -1310,11 +1312,33 @@ DASHBOARD_HTML = r"""<!doctype html>
       return document.getElementById("opt-confirm-delete").checked;
     }
 
-    function updateUndoButton(count) {
+    function updateUndoButton(count, tBytes = null) {
       undoCount = Math.max(0, Number(count || 0));
+      if (tBytes !== null && tBytes !== undefined) {
+        trashBytes = Math.max(0, Number(tBytes || 0));
+      }
       const btn = document.getElementById("btn-undo-delete");
       btn.disabled = undoCount === 0;
       btn.textContent = undoCount > 0 ? `Undo (${undoCount})` : "Undo";
+
+      const flushBtn = document.getElementById("btn-flush-trash");
+      const hasTrash = undoCount > 0 || trashBytes > 0;
+      flushBtn.disabled = !hasTrash;
+      flushBtn.textContent = trashBytes > 0 ? `Flush Trash (${fmtBytes(trashBytes)})` : "Flush Trash";
+    }
+
+    async function flushTrash() {
+      const sizeText = trashBytes > 0 ? ` (${fmtBytes(trashBytes)})` : "";
+      if (!confirm(`Permanently delete all items in trash${sizeText}? This cannot be undone.`)) return;
+      const res = await fetch("/api/flush-trash", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) return;
+      updateUndoButton(0, 0);
+      hideUndoToast();
+      await loadGallery();
     }
 
     function showUndoToast(message, undoId) {
@@ -1353,7 +1377,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     async function loadGallery() {
       const res = await fetch("/api/gallery");
       galleryData = await res.json();
-      updateUndoButton(galleryData.undo_count || 0);
+      updateUndoButton(galleryData.undo_count || 0, galleryData.trash_bytes || 0);
       document.getElementById("gallery-stats").textContent =
         `${galleryData.total_folders} folder(s) · ${galleryData.total_images} image(s) · ${galleryData.total_videos} video(s) · ${fmtBytes(galleryData.total_bytes)}`;
 
@@ -1945,6 +1969,26 @@ class TrashManager:
         with self._lock:
             return len(self._stack)
 
+    def trash_size_bytes(self) -> int:
+        if not self.trash_root.is_dir():
+            return 0
+        total = 0
+        for p in self.trash_root.rglob("*"):
+            if p.is_file():
+                try:
+                    total += p.stat().st_size
+                except OSError:
+                    pass
+        return total
+
+    def flush(self) -> dict[str, int]:
+        bytes_freed = self.trash_size_bytes()
+        with self._lock:
+            cleared = len(self._stack)
+            self._stack.clear()
+        shutil.rmtree(self.trash_root, ignore_errors=True)
+        return {"cleared": cleared, "bytes_freed": bytes_freed}
+
     def _unique_dest(self, dest: Path) -> Path:
         if not dest.exists():
             return dest
@@ -2144,6 +2188,7 @@ def create_web_server(
             if path == "/api/gallery":
                 payload = _list_gallery_payload(output_dir)
                 payload["undo_count"] = trash.undo_count()
+                payload["trash_bytes"] = trash.trash_size_bytes()
                 self._send_json(HTTPStatus.OK, payload)
                 return
 
@@ -2390,7 +2435,16 @@ def create_web_server(
                     return
                 if (output_dir / "index.html").is_file():
                     build_gallery_index(output_dir)
+                restored["trash_bytes"] = trash.trash_size_bytes()
                 self._send_json(HTTPStatus.OK, restored)
+                return
+
+            if path == "/api/flush-trash":
+                result = trash.flush()
+                self._send_json(
+                    HTTPStatus.OK,
+                    {**result, "undo_count": 0, "trash_bytes": 0},
+                )
                 return
 
             if path == "/api/batch-zip":
